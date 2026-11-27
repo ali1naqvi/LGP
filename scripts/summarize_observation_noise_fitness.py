@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Combine observed noisy-rollout fitness with replay mutation-rate sensitivity."""
+import argparse
 import csv
 import json
 import statistics as stats
@@ -9,14 +10,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'output/rate_sensitivity_gaussian_individual_latest'
 NAMES = {'mountaincar_continuous': 'Mountain Car', 'pendulum': 'Pendulum',
-         'acrobot': 'Acrobot', 'reacher': 'Reacher', 'halfcheetah': 'Half-Cheetah'}
+         'acrobot': 'Acrobot', 'reacher': 'Reacher', 'halfcheetah': 'Half-Cheetah',
+         'acrobot_dynamic': 'Dynamic Acrobot'}
 ALPHAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.5]
 
 
 def main():
-    agents = json.loads((OUT / 'agents.json').read_text())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=OUT)
+    args = parser.parse_args()
+    out = args.source
+    agents = json.loads((out / 'agents.json').read_text())
     effects = defaultdict(list)
-    with (OUT / 'summary_all_seeds.csv').open() as handle:
+    with (out / 'summary_all_seeds.csv').open() as handle:
         for row in csv.DictReader(handle):
             key = row['environment'], int(row['seed']), int(row['observation']), float(row['alpha'])
             effects[key].append(float(row['mean_abs_dp']))
@@ -26,7 +32,7 @@ def main():
     per_seed = []
     for agent in agents:
         env, seed = agent['environment'], agent['seed']
-        data = json.loads((OUT / 'fitness_rollouts_episode_returns' / f'{env}.seed{seed}.json').read_text())
+        data = json.loads((out / 'fitness_rollouts_episode_returns' / f'{env}.seed{seed}.json').read_text())
         assert data['agent']['team'] == agent['team']
         assert len(data['baseline']) == agent['episodes']
         assert len(data['conditions']) == len(data['observation_std']) * len(ALPHAS)
@@ -57,7 +63,7 @@ def main():
                             combined_mutation_effect=stats.fmean(r['combined_mutation_effect'] for r in members)))
     for filename, rows in [('combined_effect_noisy_fitness.csv', summary),
                            ('combined_effect_noisy_fitness_per_seed.csv', per_seed)]:
-        with (OUT / filename).open('w') as handle:
+        with (out / filename).open('w') as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
@@ -69,11 +75,12 @@ def main():
            r'\begin{table}[ht]\centering',
            r'\caption{Clean-evaluation fitness for the generation-5000 champions.}',
            r'\begin{tabular}{lrr}\toprule Environment & Champions & Clean fitness (mean $\pm$ SD) \\\midrule']
-    for env, name in NAMES.items():
+    names = {env: name for env, name in NAMES.items() if env in baselines}
+    for env, name in names.items():
         values = baselines[env]
         tex.append(f'{name} & {len(values)} & ${stats.fmean(values):.2f} \\pm {stats.stdev(values):.2f}$ '+r'\\')
     tex.extend([r'\bottomrule\end{tabular}\end{table}'])
-    for env, name in NAMES.items():
+    for env, name in names.items():
         tex.extend([r'\begin{longtable}{rrrrr}',
                     r'\caption{'+name+r': fitness under each noise condition and combined mutation effect.}\\',
                     r'\toprule $\alpha$ & Observation & Noisy fitness (mean $\pm$ SD) & $\Delta F$ & $E$ \\',
@@ -94,7 +101,7 @@ def main():
         tex.extend([r'\bottomrule\end{longtable}'])
     tex.extend([r'\noindent Effects are rounded to three decimals. Nonzero effects below $0.001$ are shown as $<0.001$. Fitness values are rounded to two decimals. Each noise condition uses one realization per episode.',
                 r'\end{document}'])
-    (OUT / 'effects_with_fitness.tex').write_text('\n'.join(tex) + '\n')
+    (out / 'effects_with_fitness.tex').write_text('\n'.join(tex) + '\n')
     print(f'Wrote {len(summary)} table rows from {len(per_seed)} champion-condition evaluations.')
 
 

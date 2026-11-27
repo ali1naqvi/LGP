@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_CONFIGS = {
     "fixed_rates": "pendulum_fixed_rates",
-    "fixed_individual": "pendulum_fixed_individual_one_point",
+    "fixed_individual": "pendulum_fixed_individual_all",
     "execution_modified_rates": "pendulum_execution_modified_rates",
 }
 GENERATION = 5000
@@ -68,10 +68,31 @@ def latest_checkpoint(directory: Path, seed: int) -> int | None:
     return max(generations, default=None)
 
 
+def validate_all_operator_checkpoint(path: Path) -> None:
+    """Reject old point-only populations even if renamed as all-operator runs."""
+    expected = {"p_instructions_swap", "p_instructions_delete",
+                "p_instructions_add", "p_instructions_mutate"}
+    programs = 0
+    for line in path.read_text().splitlines():
+        if not line.startswith("RegisterMachine:"):
+            continue
+        programs += 1
+        tokens = re.findall(r"MRG1\|[^:\s]+", line)
+        if len(tokens) != 1 or {
+            field.split("=", 1)[0] for field in tokens[0].split("|")[1:]
+        } != expected:
+            raise ValueError(f"Expected all four inherited mutation genes; "
+                             f"point-only or missing genes in {path}")
+    if not programs:
+        raise ValueError(f"No program genomes found in checkpoint: {path}")
+
+
 def source_checkpoint(variant: str, seed: int, source_dir: Path) -> Path:
     path = source_dir / SOURCE_CONFIGS[variant] / "checkpoints" / f"cp.{GENERATION}.{seed}.0.rslt"
     if checkpoint_generation(path, seed) != GENERATION:
         raise ValueError(f"Transfer requires generation 5000: {path}")
+    if variant == "fixed_individual":
+        validate_all_operator_checkpoint(path)
     return path
 
 
@@ -95,6 +116,8 @@ def match_checkpoint_registers(config: str, checkpoint: Path) -> str:
 
 def experiment_configs(variant: str) -> tuple[str, str]:
     source = ROOT / "configs" / f"{SOURCE_CONFIGS[variant]}.yaml"
+    if not source.exists():
+        source = ROOT / "configs" / "done" / f"{SOURCE_CONFIGS[variant]}.yaml"
     pendulum = training_only_config(source.read_text())
     # Disable new non-scalar instructions; existing checkpoint instructions
     # are preserved by ReadCheckpoint even when their operations are disabled.

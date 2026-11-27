@@ -26,6 +26,7 @@ SelectionMetrics::SelectionMetrics(const SelectionMetricsBuilder& builder)
       elite_avg_output_rate_mutate(builder.get_elite_avg_output_rate_mutate()),
       elite_avg_output_rate_decoy(builder.get_elite_avg_output_rate_decoy()),
       operations_use(builder.get_operations_use()),
+      best_agent_mean_constants(builder.get_best_agent_mean_constants()),
       pareto_front_0_size(builder.get_pareto_front_0_size()),
       pareto_front_1_size(builder.get_pareto_front_1_size()),
       best_agent_pareto_rank(builder.get_best_agent_pareto_rank()),

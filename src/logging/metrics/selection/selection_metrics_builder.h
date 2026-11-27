@@ -2,12 +2,21 @@
 #define SELECTION_METRICS_BUILDER_H
 
 #include "selection_metrics.h"
+#include <limits>
 #include <string>
 
 class SelectionMetricsBuilder {
 public:
     SelectionMetricsBuilder& with_self_modification_only_instruction_count(int count);
     int get_self_modification_only_instruction_count() const;
+    SelectionMetricsBuilder& with_best_agent_mean_constants(
+        const std::array<double, 5>& values) {
+        best_agent_mean_constants = values;
+        return *this;
+    }
+    const std::array<double, 5>& get_best_agent_mean_constants() const {
+        return best_agent_mean_constants;
+    }
     SelectionMetricsBuilder& with_generation(long generation);
     SelectionMetricsBuilder& with_best_fitness(double best_fitness);
     SelectionMetricsBuilder& with_validation_fitness(double validation_fitness);
@@ -90,6 +99,9 @@ public:
     SelectionMetrics build() const;
 
 private:
+    static constexpr double missing_constant = std::numeric_limits<double>::quiet_NaN();
+    std::array<double, 5> best_agent_mean_constants = {
+        missing_constant, missing_constant, missing_constant, missing_constant, missing_constant};
     int self_modification_only_instruction_count = 0;
     long team_id = 0;
     long generation = 0;

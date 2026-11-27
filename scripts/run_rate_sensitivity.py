@@ -51,7 +51,8 @@ VARIANT = 'execution_modified_rates'
 PENDULUM_CONFIG = ROOT / 'output/structural_dependencies_requested_generations/pendulum_execution_modified_rates.archived.yaml'
 # Environment -> prefix of its *_n_eval_train / *_n_eval_test parameters.
 EVAL_PREFIX = {'mountaincar_continuous': 'mountaincar_continuous', 'pendulum': 'pendulum',
-               'acrobot': 'acrobot', 'halfcheetah': 'mj', 'reacher': 'mj'}
+               'acrobot': 'acrobot', 'acrobot_dynamic': 'acrobot',
+               'halfcheetah': 'mj', 'reacher': 'mj'}
 RATES = (('S2', 'swap'), ('S3', 'delete'), ('S4', 'add'), ('S5', 'mutate'))
 
 
@@ -104,6 +105,39 @@ def latest_agents():
             result.append(dict(environment=environment, generation=generation, seed=seed,
                                team=int(row['team_id']), fitness=float(row['best_fitness']),
                                config=config, episodes=int(match.group(1)), directory=directory))
+    return result
+
+
+def dynamic_acrobot_agents():
+    """Select the champion from each completed Dynamic Acrobot training run."""
+    source = ROOT / 'experiments/acrobot_dynamic' / VARIANT
+    result = []
+    for directory in sorted(source.glob('seed_*')):
+        seed = int(directory.name.removeprefix('seed_'))
+        latest = max(
+            (int(path.name.split('.')[1])
+             for path in (directory / 'checkpoints').glob(f'cp.*.{seed}.0.rslt')),
+            default=None,
+        )
+        if latest is None:
+            raise ValueError(f'No training checkpoint in {directory}')
+        matches = []
+        for log in (directory / 'logs/selection').glob(f'selection.{seed}.*.csv'):
+            with log.open(newline='') as handle:
+                matches.extend(row for row in csv.DictReader(handle)
+                               if int(row['generation']) == latest)
+        if len(matches) != 1:
+            raise ValueError(f'Expected one champion at generation {latest} in {directory}')
+        row = matches[0]
+        config = directory / 'parameters.yaml'
+        match = re.search(r'^\s*acrobot_n_eval_train:\s*(\d+)', config.read_text(), re.M)
+        if not match:
+            raise ValueError(f'No episode count in {config}')
+        result.append(dict(environment='acrobot_dynamic', generation=latest, seed=seed,
+                           team=int(row['team_id']), fitness=float(row['best_fitness']),
+                           config=config, episodes=int(match.group(1)), directory=directory))
+    if not result:
+        raise ValueError(f'No Dynamic Acrobot training runs in {source}')
     return result
 
 
@@ -361,11 +395,18 @@ def main():
     global OUT
     if args.mode == 'gaussian':
         OUT = ROOT / 'output/rate_sensitivity_gaussian'
-    selected = [a for a in (latest_agents() if args.latest_checkpoints else agents(args.all_seeds)) if not args.environment or a['environment'] in args.environment]
+    dynamic = args.environment == ['acrobot_dynamic']
+    if args.environment and 'acrobot_dynamic' in args.environment:
+        if not (dynamic and args.latest_checkpoints and args.all_seeds):
+            parser.error('Run acrobot_dynamic separately with --latest-checkpoints --all-seeds')
+    candidates = (dynamic_acrobot_agents() if dynamic else
+                  latest_agents() if args.latest_checkpoints else agents(args.all_seeds))
+    selected = [a for a in candidates if not args.environment or a['environment'] in args.environment]
     if args.latest_checkpoints:
         if args.mode != 'gaussian' or not args.all_seeds:
             parser.error('--latest-checkpoints requires --mode gaussian --all-seeds')
-        OUT = ROOT / 'output/rate_sensitivity_gaussian_individual_latest'
+        OUT = (ROOT / 'experiments/output/rate_sensitivity_gaussian_individual_dynamic_acrobot'
+               if dynamic else ROOT / 'output/rate_sensitivity_gaussian_individual_latest')
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / 'agents.json').write_text(json.dumps(selected, default=str, indent=2) + '\n')
     if args.force and not args.summarize_only:

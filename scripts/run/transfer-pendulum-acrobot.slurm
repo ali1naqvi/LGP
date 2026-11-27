@@ -23,10 +23,8 @@ case "$variant" in
     fixed_rates|fixed_individual|execution_modified_rates) ;;
     *) echo "Unknown variant: $variant" >&2; exit 2 ;;
 esac
-if (( $# > 2 )); then
-    echo "Usage: sbatch $0 [variant] [last_generation]" >&2
-    exit 2
-fi
+# Forward --output-dir or --fresh after the two positionals.
+if (( $# >= 2 )); then shift 2; elif (( $# == 1 )); then shift; fi
 
 export OMP_NUM_THREADS=1
 cd "$TPG"
@@ -37,4 +35,4 @@ python3 "$TPG/scripts/run/transfer_pendulum_to_acrobot.py" "$variant" \
     --launcher srun \
     --processes "$SLURM_NTASKS" \
     --jobs 1 \
-    --generations "$last_generation"
+    --generations "$last_generation" "$@"

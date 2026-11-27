@@ -15,6 +15,26 @@ spec.loader.exec_module(transfer)
 
 
 class TransferRunnerTest(unittest.TestCase):
+    def test_inherited_source_requires_all_four_checkpoint_genes(self):
+        self.assertEqual(transfer.SOURCE_CONFIGS['fixed_individual'],
+                         'pendulum_fixed_individual_all')
+        for config in transfer.experiment_configs('fixed_individual'):
+            self.assertIn('genome_mutation_rates: "p_instructions_swap,p_instructions_delete,p_instructions_add,p_instructions_mutate"', config)
+        with tempfile.TemporaryDirectory() as temporary:
+            source_dir = Path(temporary)
+            path = source_dir / 'pendulum_fixed_individual_all/checkpoints/cp.5000.1.0.rslt'
+            path.parent.mkdir(parents=True)
+            header = 'seed_tpg:1\nt:5000\n'
+            all_genes = 'MRG1|' + '|'.join(f'p_instructions_{name}=0.1' for name in ('swap', 'delete', 'add', 'mutate'))
+            good = 'RegisterMachine:1:' + all_genes + '\n'
+            path.write_text(header + good + 'end\n')
+            self.assertEqual(transfer.source_checkpoint('fixed_individual', 1, source_dir), path)
+            for bad in ('RegisterMachine:2:MRG1|p_instructions_mutate=0.1\n',
+                        'RegisterMachine:2:SM0\n'):
+                path.write_text(header + good + bad + 'end\n')
+                with self.assertRaisesRegex(ValueError, 'all four'):
+                    transfer.source_checkpoint('fixed_individual', 1, source_dir)
+
     def test_default_plans_twenty_distinct_runs(self):
         for variant in transfer.SOURCE_CONFIGS:
             with self.subTest(variant=variant), patch('sys.argv', [str(SCRIPT), variant, '--dry-run']), \

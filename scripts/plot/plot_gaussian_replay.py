@@ -33,12 +33,14 @@ def save(fig, stem):
     plt.close(fig)
 
 
-def plot_generation(source_folder, figure_folder, *, single_column=False):
+def plot_generation(source_folder, figure_folder, *, single_column=False, include_halfcheetah=True):
     # Average channels within each champion, then give each seed equal weight.
     by_seed = defaultdict(list)
     with (source_folder / "summary_all_seeds.csv").open(newline="") as handle:
         for row in csv.DictReader(handle):
             if int(row["generation"]) != 5000:
+                continue
+            if not include_halfcheetah and row["environment"] == "halfcheetah":
                 continue
             key = (row["environment"], row["rate"], float(row["alpha"]), row["seed"])
             by_seed[key].append(float(row[MEAN]))
@@ -47,7 +49,7 @@ def plot_generation(source_folder, figure_folder, *, single_column=False):
         rate_values[env, rate, alpha].append(statistics.fmean(channels))
     environments = [env for env in ENVIRONMENTS if any(key[0] == env for key in rate_values)]
     shape = (len(environments), 1) if single_column else (1, len(environments))
-    figsize = (3.35, 5.5) if single_column else (14, 3.7)
+    figsize = (3.35, 1.25 + .85 * len(environments)) if single_column else (14, 3.7)
     fig, axes = plt.subplots(*shape, figsize=figsize, sharex=single_column,
                              squeeze=False, layout="constrained")
     for ax, env in zip(axes.flat, environments):
@@ -75,8 +77,11 @@ def plot_generation(source_folder, figure_folder, *, single_column=False):
         axes[-1, 0].set(xlabel="Noise scale α", xticks=alphas)
         axes[-1, 0].set_xticklabels([f"{alpha:g}" for alpha in alphas])
         axes[-1, 0].xaxis.label.set_size(8)
-        fig.supylabel("Mean absolute rate change (percentage points)", fontsize=8)
-        save(fig, figure_folder / "population_single_column")
+        fig.supylabel("Mean absolute rate change (pp)", fontsize=8)
+        stem = "population_single_column"
+        if not include_halfcheetah:
+            stem += "_without_halfcheetah"
+        save(fig, figure_folder / stem)
         return
     axes[0, 0].set_ylabel("Mean absolute rate change\n(percentage points)")
     axes[0, -1].legend(fontsize=8)
@@ -133,4 +138,6 @@ if __name__ == "__main__":
     observations = OUTPUT / "rate_sensitivity_gaussian_individual_latest"
     plot_generation(observations, OUTPUT / "rate_sensitivity_gaussian_latest")
     plot_generation(observations, OUTPUT / "rate_sensitivity_gaussian_latest", single_column=True)
+    plot_generation(observations, OUTPUT / "rate_sensitivity_gaussian_latest",
+                    single_column=True, include_halfcheetah=False)
     plot_observations(observations)

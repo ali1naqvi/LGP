@@ -1,6 +1,7 @@
 #ifndef SELECTION_METRICS_H
 #define SELECTION_METRICS_H
 
+#include <array>
 #include <vector>
 #include <optional>
 #include <string>
@@ -36,6 +37,7 @@ struct SelectionMetrics {
     const double elite_avg_output_rate_mutate;
     const double elite_avg_output_rate_decoy;
     const std::string operations_use;
+    const std::array<double, 5> best_agent_mean_constants;
     
     // NSGA-II Pareto front metrics
     const int pareto_front_0_size;           // Number of non-dominated teams

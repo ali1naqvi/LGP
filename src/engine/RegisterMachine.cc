@@ -1208,10 +1208,11 @@ std::array<double, kSelfModifyingRegisterCount> RegisterMachine::MutationProbabi
 
 void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
                              std::unordered_map<std::string, int> &state,
-                             mt19937 &rng, vector<bool> &legal_ops) {
+                             mt19937 &rng, vector<bool> &legal_ops,
+                             const std::array<double, kSelfModifyingRegisterCount>* instruction_rates) {
    uniform_real_distribution<> dis_real(0, 1.0);
    const auto [p_swap, p_delete, p_add, p_mutate] =
-       MutationProbabilities(params);
+       instruction_rates ? *instruction_rates : MutationProbabilities(params);
 
       // Remove random instruction
       if (instructions_.size() > 1 &&

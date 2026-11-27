@@ -1,6 +1,7 @@
 #include "RateSensitivity.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -21,6 +22,38 @@ namespace {
 bool IsRandomOp(int op) {
    return op >= instruction::SCALAR_UNIFORM_SET_OP_ &&
           op <= instruction::MATRIX_GAUSSIAN_SET_OP_;
+}
+
+// Clean observations at each decision, before replay noise. Used to compare
+// trajectories under different Acrobot masses. Off unless TRACE_OBSERVATIONS is set.
+void TraceCleanObservation(EvalData &eval_data) {
+   const char *path = std::getenv("TRACE_OBSERVATIONS");
+   if (!path || path[0] == '\0' || eval_data.obs == nullptr ||
+       eval_data.obs->scalarStateType != 0) {
+      return;
+   }
+   static std::ofstream out;
+   static int last_episode = -1;
+   static int step_in_episode = 0;
+   if (!out.is_open()) {
+      out.open(path);
+      if (!out) {
+         throw std::runtime_error(std::string("Cannot open TRACE_OBSERVATIONS ") + path);
+      }
+      out << std::setprecision(std::numeric_limits<double>::max_digits10);
+      out << "episode,step";
+      for (size_t i = 0; i < eval_data.obs->dim_; ++i) out << ",o" << i;
+      out << '\n';
+   }
+   if (eval_data.episode != last_episode) {
+      last_episode = eval_data.episode;
+      step_in_episode = 0;
+   }
+   const auto &obs = *eval_data.obs->getStatePointerDouble();
+   out << eval_data.episode << ',' << step_in_episode;
+   for (size_t i = 0; i < eval_data.obs->dim_; ++i) out << ',' << obs[i];
+   out << '\n';
+   ++step_in_episode;
 }
 
 std::vector<double> ParseFractions(const std::string &text) {
@@ -146,6 +179,7 @@ std::array<double, kSelfModifyingRegisterCount> RateSensitivity::RawRates(
 }
 
 void RateSensitivity::BeforeStep(TPG &tpg, EvalData &eval_data) {
+   if (tpg.GetParam<int>("replay") != 0) TraceCleanObservation(eval_data);
    if (tpg.GetParam<int>("replay") != 0 && eval_data.obs != nullptr) {
       const bool calibrate = tpg.GetParam<int>("replay_noise_calibrate") != 0;
       const int channel = tpg.GetParam<int>("replay_noise_channel");

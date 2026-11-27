@@ -674,10 +674,19 @@ void TPG::ProgramMutator_Instructions(RegisterMachine* prog_to_mu,
    }
    // Inherited strategy genes change once at birth, then remain fixed during execution.
    prog_to_mu->mutation_rate_genome_.Mutate(program_params, rngs_[TPG_SEED]);
+   // Use a fresh assignment for this offspring without changing inherited registers.
+   std::optional<std::array<double, kSelfModifyingRegisterCount>> shuffled_rates;
+   if (prog_to_mu->self_modifying_ &&
+       HaveParam("shuffle_self_modifying_rates_per_offspring") &&
+       GetParam<int>("shuffle_self_modifying_rates_per_offspring") != 0) {
+      shuffled_rates = prog_to_mu->MutationProbabilities(program_params);
+      std::shuffle(shuffled_rates->begin(), shuffled_rates->end(), rngs_[TPG_SEED]);
+   }
    for (int pass = 0; pass < mutation_passes; ++pass) {
       const auto inherited_before = ReadXPredPreyRates(*prog_to_mu, true);
-      const auto used = prog_to_mu->MutationProbabilities(program_params);
-      prog_to_mu->Mutate(program_params, state_, rngs_[TPG_SEED], _ops);
+      const auto used = shuffled_rates ? *shuffled_rates :
+          prog_to_mu->MutationProbabilities(program_params);
+      prog_to_mu->Mutate(program_params, state_, rngs_[TPG_SEED], _ops, &used);
       if (UsesXPredPreyCoevolution()) {
          std::ostringstream row;
          row << seeds_[TPG_SEED] << ',' << GetState("t_current") << ','
@@ -1954,6 +1963,7 @@ void TPG::SetParams(int argc, char** argv) {
    params_["randomize_self_modifying_constants"] = 0;
    params_["self_modifying_register_rotation"] = 0;
    params_["randomize_self_modifying_register_order"] = 0;
+   params_["shuffle_self_modifying_rates_per_offspring"] = 0;
    // Preserve parent-produced rates through offspring mutation by default.
    // Set to 1 to reset working S2-S6 from constants before mutation instead.
    params_["reset_self_modifying_before_mutation"] = 0;
@@ -3411,7 +3421,33 @@ void TPG::printTeamInfo(long t, int phase, bool singleBest, bool multitask, long
                       (*teiter)->GetMeanOutcome(_VALIDATION_PHASE, task, fitMode);
                }
 
+               // Read inherited S2–S6 from the same champion named in this row.
+               std::array<double, kSelfModifyingMinScalarRegisters -
+                                      kSelfModifyingFirstRegister> mean_constants{};
+               size_t constant_program_count = 0;
+               for (const auto* program : best_agent->members_) {
+                  if (!program || !program->self_modifying_ ||
+                      program->private_memory_.size() <= MemoryEigen::kScalarType_) {
+                     continue;
+                  }
+                  const auto* memory = program->private_memory_[MemoryEigen::kScalarType_];
+                  if (!memory || memory->const_memory_.size() < kSelfModifyingMinScalarRegisters) {
+                     continue;
+                  }
+                  for (size_t i = 0; i < mean_constants.size(); ++i) {
+                     mean_constants[i] +=
+                         memory->const_memory_[kSelfModifyingFirstRegister + i](0, 0);
+                  }
+                  ++constant_program_count;
+               }
+
                SelectionMetricsBuilder builder;
+               if (constant_program_count > 0) {
+                  for (double& value : mean_constants) {
+                     value /= static_cast<double>(constant_program_count);
+                  }
+                  builder.with_best_agent_mean_constants(mean_constants);
+               }
                builder.with_generation(t)
                    .with_best_fitness(train_best_fitness)
                    .with_validation_fitness(validation_fitness)

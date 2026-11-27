@@ -23,7 +23,7 @@ BINARY = ROOT / 'build/release/experiments/TPGExperimentMPI'
 
 def run(agent, channel=-1, sigma=0.0):
     env = agent['environment']
-    prefix = 'mj' if env in ('reacher', 'halfcheetah') else env
+    prefix = {'reacher': 'mj', 'halfcheetah': 'mj', 'acrobot_dynamic': 'acrobot'}.get(env, env)
     command = [str(BINARY), f"parameters_file={agent['config']}",
                f"seed_tpg={agent['seed']}", 'seed_aux=42',
                'start_from_checkpoint=1', 'checkpoint_in_phase=0',
@@ -83,11 +83,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workers', type=int, default=6)
     parser.add_argument('--environment')
-    parser.add_argument('--seed', type=int)
+    parser.add_argument('--seed', type=int, action='append', help='Limit to these seeds (repeatable)')
+    parser.add_argument('--source', type=Path, default=SOURCE)
     args = parser.parse_args()
-    agents = json.loads((SOURCE / 'agents.json').read_text())
+    global OUT
+    OUT = args.source / 'fitness_rollouts_episode_returns'
+    agents = json.loads((args.source / 'agents.json').read_text())
     agents = [a for a in agents if (not args.environment or a['environment'] == args.environment)
-              and (args.seed is None or a['seed'] == args.seed)]
+              and (args.seed is None or a['seed'] in args.seed)]
     OUT.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for result in pool.map(evaluate, agents):

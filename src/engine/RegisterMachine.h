@@ -183,7 +183,8 @@ class RegisterMachine {
 
    void Mutate(std::unordered_map<std::string, std::any> &params,
                std::unordered_map<std::string, int> &state, mt19937 &rng,
-               std::vector<bool> &legal_ops);
+               std::vector<bool> &legal_ops,
+               const std::array<double, kSelfModifyingRegisterCount>* instruction_rates = nullptr);
 
    std::array<double, kSelfModifyingRegisterCount> MutationProbabilities(
        const std::unordered_map<std::string, std::any>& params) const;

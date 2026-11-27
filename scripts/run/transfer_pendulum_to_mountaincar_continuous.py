@@ -16,13 +16,13 @@ from pathlib import Path
 
 from transfer_pendulum_to_acrobot import (
     completed_checkpoint, checkpoint_generation, match_checkpoint_registers, run_stage,
-    training_only_config,
+    training_only_config, validate_all_operator_checkpoint,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_CONFIGS = {
     "fixed_rates": "pendulum_fixed_rates",
-    "fixed_individual": "pendulum_fixed_individual_one_point",
+    "fixed_individual": "pendulum_fixed_individual_all",
     "execution_modified_rates": "pendulum_execution_modified_rates",
 }
 GENERATION = 5000
@@ -32,11 +32,15 @@ def source_checkpoint(variant: str, seed: int, source_dir: Path) -> Path:
     path = source_dir / SOURCE_CONFIGS[variant] / "checkpoints" / f"cp.{GENERATION}.{seed}.0.rslt"
     if checkpoint_generation(path, seed) != GENERATION:
         raise ValueError(f"Transfer requires generation 5000: {path}")
+    if variant == "fixed_individual":
+        validate_all_operator_checkpoint(path)
     return path
 
 
 def experiment_configs(variant: str) -> tuple[str, str]:
     source = ROOT / "configs" / f"{SOURCE_CONFIGS[variant]}.yaml"
+    if not source.exists():
+        source = ROOT / "configs" / "done" / f"{SOURCE_CONFIGS[variant]}.yaml"
     pendulum = training_only_config(source.read_text())
     # Existing checkpoint instructions are retained; mutations create scalar ops only.
     pendulum = re.sub(
