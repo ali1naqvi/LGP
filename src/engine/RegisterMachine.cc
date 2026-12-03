@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <optional>
+#include <sstream>
+#include <stdexcept>
 #include <string_view>
 
 namespace {
@@ -1169,6 +1171,69 @@ std::array<size_t, kSelfModifyingRegisterCount> RegisterMachine::RateRegisters(
    return rate_registers_ ? *rate_registers_ : SelfModifyingRateRegisters(params);
 }
 
+std::array<double, kSelfModifyingRegisterCount>
+RegisterMachine::ParseReplayRateConstants(const std::string& spec) {
+   const auto fail = [&](const char* message) {
+      throw std::invalid_argument(std::string("replay_rate_constants: ") +
+                                  message + " (" + spec + ")");
+   };
+   std::string_view text(spec);
+   const bool probability = text.starts_with("p:");
+   const bool raw = text.starts_with("raw:");
+   if (!probability && !raw) {
+      fail("expected p:<probabilities> or raw:<tendencies>");
+   }
+   text.remove_prefix(probability ? 2 : 4);
+   if (text.empty()) fail("missing values");
+
+   std::vector<double> values;
+   std::stringstream stream{std::string(text)};
+   std::string item;
+   while (std::getline(stream, item, ',')) {
+      if (item.empty()) fail("empty field");
+      std::size_t used = 0;
+      const double value = std::stod(item, &used);
+      if (used != item.size() || !std::isfinite(value)) fail("non-numeric field");
+      values.push_back(value);
+   }
+   if (values.size() == 1) {
+      values.assign(kSelfModifyingRegisterCount, values.front());
+   }
+   if (values.size() != kSelfModifyingRegisterCount) {
+      fail("expected one value or four comma-separated values");
+   }
+
+   std::array<double, kSelfModifyingRegisterCount> tendencies{};
+   for (size_t i = 0; i < tendencies.size(); ++i) {
+      if (probability) {
+         if (values[i] < 0.0 || values[i] > 1.0) {
+            fail("probability outside [0, 1]");
+         }
+         tendencies[i] = SelfModifyingProbabilityToRawTendency(values[i]);
+      } else {
+         tendencies[i] = SanitizeSelfModifyingRawTendency(values[i]);
+      }
+   }
+   return tendencies;
+}
+
+void RegisterMachine::AssignSelfModifyingRateConstants(
+    const std::array<double, kSelfModifyingRegisterCount>& raw,
+    const std::unordered_map<std::string, std::any>& params) {
+   if (!self_modifying_) return;
+   auto* scalar_memory = private_memory_[MemoryEigen::kScalarType_];
+   if (scalar_memory == nullptr ||
+       scalar_memory->const_memory_.size() < kSelfModifyingMinScalarRegisters) {
+      die(__FILE__, __FUNCTION__, __LINE__,
+          "self_modifying requires scalar registers S0-S6.");
+   }
+   const auto registers = RateRegisters(params);
+   for (size_t i = 0; i < kSelfModifyingRegisterCount; ++i) {
+      scalar_memory->const_memory_[registers[i]](0, 0) =
+          SanitizeSelfModifyingRawTendency(raw[i]);
+   }
+}
+
 std::array<double, kSelfModifyingRegisterCount> RegisterMachine::MutationProbabilities(
     const std::unordered_map<std::string, std::any>& params) const {
       double p_swap = std::any_cast<double>(params.at("p_instructions_swap"));
@@ -1338,10 +1403,14 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
       // writable by the program.
       self_modifying_ = SelfModifyingEnabled(params);
       if (self_modifying_) {
-         for (auto* instr : instructions_) {
-            RemoveSelfModifyingDecoyAccess(*instr, n_memories_, rng);
-         }
+         RepairDecoyOperands(rng);
       }
+}
+
+void RegisterMachine::RepairDecoyOperands(std::mt19937& rng) {
+   for (auto* instr : instructions_) {
+      RemoveSelfModifyingDecoyAccess(*instr, n_memories_, rng);
+   }
 }
 
 void RegisterMachine::ConfigureSelfModifyingRegisters(

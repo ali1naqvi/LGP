@@ -79,12 +79,12 @@ fig.legend(handles=handles, ncols=2, loc="outside lower center", frameon=True,
 for ax, title in zip(axes, ("Normalized performance", "Swap", "Delete", "Add", "One-point")):
     ax.set_title(title, loc="left", fontsize=10)
     ax.set_xlim(0, LAST_GENERATION)
+    ax.set_ylim(0, 1)
+    ax.set_yticks([0, .5, 1], ["0.0", "0.5", "1.0"])
     ax.axvspan(FIXED_MASS_AFTER, LAST_GENERATION, color="0.93", zorder=0)
     ax.axvline(FIXED_MASS_AFTER, color="0.5", lw=.8)
     ax.grid(axis="y", alpha=.2)
     ax.spines[["top","right"]].set_visible(False)
-score_ax.set_ylim(0, 1.04)
-score_ax.set_yticks([0, .5, 1], ["0.0", "0.5", "1.0"])
 fig.supylabel("Proportion", y=.49)
 axes[0].text(5500, 1.04, "Fixed mass", transform=axes[0].get_xaxis_transform(),
              ha="center", va="bottom", fontsize=8)

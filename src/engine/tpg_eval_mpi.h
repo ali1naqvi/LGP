@@ -287,6 +287,7 @@ inline void replayer(TPG &tpg, vector<TaskEnv *> &tasks) {
               }
 
 
+              tpg.ApplyReplayRateConstants(tm);
               eval_data.tm->InitMemory(tpg.team_map_, tpg.params_);
 
               if (eval_data.task->eval_type_ == "RecursiveForecast") {
@@ -308,25 +309,36 @@ inline void replayer(TPG &tpg, vector<TaskEnv *> &tasks) {
                   EvalMujoco(tpg, eval_data);
               }
 
+              tpg.PrintConstantOverrideEpisode(eval_data);
               tpg.FinalizeStepData(eval_data);
               const bool noise_run = tpg.GetParam<int>("replay_noise_calibrate") != 0 ||
                   tpg.GetParam<int>("replay_noise_channel") >= 0;
-              double reward = noise_run ? eval_data.replay_episode_reward
-                                        : eval_data.stats_double[REWARD1_IDX];
+              const bool constant_override_episode =
+                  tpg.HaveParam("replay_rate_constants") &&
+                  !tpg.GetParam<std::string>("replay_rate_constants").empty();
+              double reward = (noise_run || constant_override_episode)
+                                  ? eval_data.replay_episode_reward
+                                  : eval_data.stats_double[REWARD1_IDX];
               outcomes.push_back(reward);
              //std::cerr << "EPISODE: " << eval_data.episode << " REWARD: " << reward << endl;
               //std::cout << "END OF EPISODE" << endl;
           }
       }
 
+      const bool constant_override = tpg.HaveParam("replay_rate_constants") &&
+          !tpg.GetParam<std::string>("replay_rate_constants").empty();
+      if (!constant_override) {
       tpg.rate_sensitivity_.Analyze(tpg, eval_data);
+      }
 
       // tpg.printGraphDotGPTPXXI(eval_data.tm->id_, teams_visitedAllTasks,
       //                         teamUseMapPerTask, steps_per_task);
 
       const bool noise_evaluation = tpg.GetParam<int>("replay_noise_calibrate") != 0 ||
           tpg.GetParam<int>("replay_noise_channel") >= 0;
-      if (noise_evaluation) {
+      if (constant_override) {
+          // Episode lines already carry the paired returns and output rates.
+      } else if (noise_evaluation) {
           const auto precision = cout.precision();
           cout.precision(17);
           cout << "noise_fitness";

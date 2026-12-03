@@ -168,6 +168,7 @@ class RegisterMachine {
 
    // Determine which instructions are effective,
    // store in instructions_effective_
+   void RepairDecoyOperands(std::mt19937& rng);
    void MarkIntrons(std::unordered_map<std::string, std::any> &params_, int n_memories);
    double ComputeMeanPairwiseRegisterSimilarity() const;
    double ComputeMaxPairwiseRegisterSimilarity() const;
@@ -191,6 +192,18 @@ class RegisterMachine {
 
    std::array<size_t, kSelfModifyingRegisterCount> RateRegisters(
        const std::unordered_map<std::string, std::any>& params) const;
+
+   // "p:0.2" or "p:0.2,0.4,0.6,0.8" are probabilities. "raw:a,b,c,d" are the
+   // unbounded tendencies stored in the registers. One value applies to all
+   // four operators, in swap, delete, add, point-mutation order.
+   static std::array<double, kSelfModifyingRegisterCount> ParseReplayRateConstants(
+       const std::string& spec);
+
+   // Write inherited S2–S5 constants only. Working registers and the S6 decoy
+   // stay as they are; an episode reset copies the assigned constants later.
+   void AssignSelfModifyingRateConstants(
+       const std::array<double, kSelfModifyingRegisterCount>& raw,
+       const std::unordered_map<std::string, std::any>& params);
 
    void MutateMemorySize(std::unordered_map<std::string, std::any> &params,
                          std::unordered_map<std::string, int> &state,

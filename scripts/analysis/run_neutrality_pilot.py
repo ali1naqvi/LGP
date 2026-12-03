@@ -58,14 +58,16 @@ def code_hash():
     return h.hexdigest()
 
 
-def build():
-    BUILD.mkdir(parents=True, exist_ok=True)
-    stamp = BUILD / "build.json"
+def build(stable=False):
+    directory = ROOT / "build/stable-endpoint" if stable else BUILD
+    directory.mkdir(parents=True, exist_ok=True)
+    worker = directory / "neutrality_worker"
+    stamp = directory / "build.json"
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     signature = {"code_sha256": code_hash(), "compiler": compiler,
                  "compiler_version": subprocess.check_output(compiler + ["--version"], text=True)}
-    if WORKER.exists() and stamp.exists() and json.loads(stamp.read_text()) == signature:
-        return
+    if worker.exists() and stamp.exists() and json.loads(stamp.read_text()) == signature:
+        return worker
     includes = ["src/engine", "src/experiments", "src/experiments/evaluators", "src/environments",
                 "src/environments/classic_control", "src/logging", "modules/libfastsim/src"]
     flags = ["-std=c++23", "-O2", "-DHPCC", "-Wno-deprecated-declarations", "-Wno-format",
@@ -75,7 +77,7 @@ def build():
         includes += [f"{prefix}/include", f"{prefix}/include/eigen3"]
         links = [f"-L{prefix}/lib", "-Wl,-dead_strip"]
         sdk = Path(subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip())
-        gl = BUILD / "include/GL"; gl.mkdir(parents=True, exist_ok=True)
+        gl = directory / "include/GL"; gl.mkdir(parents=True, exist_ok=True)
         for header in ("gl.h", "glu.h", "glext.h", "glut.h"):
             target = sdk / f"System/Library/Frameworks/{'GLUT' if header == 'glut.h' else 'OpenGL'}.framework/Headers" / header
             link = gl / header
@@ -89,10 +91,11 @@ def build():
     sources = ["scripts/analysis/neutrality_worker.cc", "src/engine/RegisterMachine.cc", "src/engine/TPG.cc",
                "src/engine/instruction.cc", "src/engine/misc.cc", "src/engine/team.cc", "src/engine/hebbian.cc"]
     command = compiler + flags + [f"-I{x}" for x in includes] + sources + links
-    command += ["-lboost_iostreams", "-lyaml-cpp", "-o", str(WORKER)]
+    command += ["-lboost_iostreams", "-lyaml-cpp", "-o", str(worker)]
     print("Building native worker…", flush=True)
     subprocess.run(command, cwd=ROOT, check=True)
     stamp.write_text(json.dumps(signature, indent=2) + "\n")
+    return worker
 
 
 def plan(args):

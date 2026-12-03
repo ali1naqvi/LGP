@@ -1,5 +1,6 @@
 #include "RegisterMachine.h"
 #include "TPG.h"
+#include "team.h"
 #include "XPredPreyLogging.h"
 #include "ActionWrappers.h"
 #include <iostream>

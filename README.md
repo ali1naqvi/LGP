@@ -598,3 +598,59 @@ bash scripts/run/acrobot-dynamic-ssh.sh user@cluster /absolute/remote/LGP 5000
 
 The SSH wrapper submits the array; it does not copy source or build remotely.
 The remote Bash login environment must load the modules required by the build.
+
+### Stable classic-control checkpoint assay on Narval
+
+From the repository root, use the same compiler/MPI environment as the project
+build, with Eigen, Boost iostreams, yaml-cpp and pkg-config available. The worker
+is built by the submit command and shared by the array tasks. Use shared storage
+for both the checkout and output directory.
+
+```bash
+sbatch scripts/run/neutrality-experiments.slurm
+```
+
+The launcher submits the 50-edit trajectory to `$SCRATCH/lgp-stable-trajectory` and
+the 1,000-edit generation-5000 assay to `$SCRATCH/lgp-stable-endpoint-1000`.
+To preview checkpoint coverage, run `python3 scripts/analysis/stable_endpoint.py plan`.
+
+The trajectory assay discovers saved phase-0 checkpoints at multiples of 100 for Acrobot, Pendulum
+and MountainCarContinuous, using available training seeds in 1–20. The plan
+prints coverage per discovered generation. To submit in batches, add one or more
+`--generation NUMBER` options. Outputs and summaries are under `gen_NUMBER/`.
+The default Slurm account is `def-skelly`. Per generation, up to three arrays
+evaluate all 1,000 parents per checkpoint, followed by a dependent summary job.
+Reissuing the submit command with the same output directory skips completed
+parents and checks the worker, config and checkpoint hashes.
+
+For each eligible parent and operator, take 50 independent draws, or enumerate
+every positional deletion or unordered swap pair when there are at most 50.
+Each edit is isolated. All controllers use episode seeds 1–20 and reset working
+memory from inherited constants before each episode. Fitness change is mutant
+minus parent mean episode return. Action neutrality requires the applied actions
+to match at every timestep in all 20 episodes. Fitness neutrality uses exact
+equality of mean return. Per-parent compressed CSV files retain the individual
+edits. The summary files `by_seed.csv` and `by_environment.csv` weight eligible
+parents equally within each seed and eligible seeds equally within each environment.
+
+Each per-parent edit CSV links to its companion `parent_NNNN.rates.csv.gz`
+through `rate_trace_id`, which is local to that parent. Trace 0 is the parent.
+Each distinct vector of four reproduction-time probabilities is stored once
+per parent. ID 0 also stores the program ID, baseline mean return and the
+parent's checkpoint mutation probabilities. Each edit retains its operator,
+draw number, matching-episode count, fitness change and both IDs. Mutants with
+the same effective instruction sequence reuse evaluation results within a parent.
+To obtain them, replay starts from inherited constants and carries the expressed
+rates across a batch of 20 episodes using training's episode-start memory reset
+and episode seeds multiplied by 42. The worker reads the probabilities once,
+after the batch, using the same accessor as instruction mutation. This replay
+is separate from the independent episodes used to score fitness and action
+neutrality. Use a fresh output root if you previously submitted this assay with
+a different rate output format.
+
+Within a parent, `behavior_id` identifies the full applied-action sequences on
+all 20 episodes. ID zero denotes the parent behavior. Repeated trajectories
+receive the same ID across edits and operators. The summaries report mean
+distinct offspring behaviors per eligible parent and operator, both including
+and excluding offspring that reproduce the parent behavior. Counts describe
+the sampled edits; operators with fewer eligible positions can have fewer draws.

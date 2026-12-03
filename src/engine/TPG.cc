@@ -15,6 +15,7 @@
 #include <cmath>
 #include <fstream>
 #include <sstream>
+#include <iomanip>
 #include <limits>
 #include <cstdlib>   // for std::system
 
@@ -1970,6 +1971,9 @@ void TPG::SetParams(int argc, char** argv) {
    // Preserve working S2-S6 across episodes by default. Set to 1 to seed
    // them from inherited constants at the start of every episode.
    params_["reset_self_modifying_per_episode"] = 0;
+   // Empty leaves replay unchanged. "native", "p:...", or "raw:..." requests
+   // an episode-start reset of the four mutation-rate constants.
+   params_["replay_rate_constants"] = std::string("");
    // Optional replay-only episode limit; 0 preserves each task's default.
    params_["replay_max_timesteps"] = 0;
    // Replay-only observation-to-mutation-rate sensitivity (RateSensitivity.h).
@@ -4689,8 +4693,83 @@ void TPG::AppendSelfModifyingRates(std::string& result,
    }
 }
 
+void TPG::ApplyReplayRateConstants(team* tm) {
+   if (tm == nullptr || !HaveParam("replay_rate_constants")) return;
+   const std::string spec = GetParam<std::string>("replay_rate_constants");
+   if (spec.empty()) return;
+   // Every setting, including native constants, starts the episode from the
+   // assigned inherited values. Execution may still change working registers.
+   params_["reset_self_modifying_per_episode"] = 1;
+   if (spec == "native") return;
+
+   const auto raw = RegisterMachine::ParseReplayRateConstants(spec);
+   set<team*, teamIdComp> visited_teams;
+   set<RegisterMachine*, RegisterMachineIdComp> programs;
+   tm->GetAllNodes(team_map_, visited_teams, programs);
+   for (auto* prog : programs) {
+      if (prog != nullptr && prog->self_modifying_) {
+         prog->AssignSelfModifyingRateConstants(raw, params_);
+      }
+   }
+}
+
+void TPG::PrintConstantOverrideEpisode(const EvalData& eval_data) {
+   if (eval_data.tm == nullptr || !HaveParam("replay_rate_constants")) return;
+   const std::string spec = GetParam<std::string>("replay_rate_constants");
+   if (spec.empty()) return;
+
+   set<team*, teamIdComp> visited_teams;
+   set<RegisterMachine*, RegisterMachineIdComp> programs;
+   eval_data.tm->GetAllNodes(team_map_, visited_teams, programs);
+   std::array<double, kSelfModifyingRegisterCount> start{};
+   std::array<double, kSelfModifyingRegisterCount> output{};
+   size_t count = 0;
+   for (auto* prog : programs) {
+      if (prog == nullptr || !prog->self_modifying_) continue;
+      auto* memory = prog->private_memory_[MemoryEigen::kScalarType_];
+      if (memory == nullptr ||
+          memory->const_memory_.size() < kSelfModifyingMinScalarRegisters ||
+          memory->working_memory_.size() < kSelfModifyingMinScalarRegisters) {
+         continue;
+      }
+      const auto registers = prog->RateRegisters(params_);
+      for (size_t rate = 0; rate < kSelfModifyingRegisterCount; ++rate) {
+         const size_t reg = registers[rate];
+         start[rate] += SelfModifyingRawTendencyToProbability(
+             memory->const_memory_[reg](0, 0));
+         output[rate] += SelfModifyingRawTendencyToProbability(
+             memory->working_memory_[reg](0, 0));
+      }
+      ++count;
+   }
+   const double scale = count == 0 ? 1.0 : 1.0 / static_cast<double>(count);
+   const auto precision = std::cout.precision();
+   std::cout.precision(std::numeric_limits<double>::max_digits10);
+   std::cout << "constant_override episode " << eval_data.episode
+             << " return " << eval_data.replay_episode_reward
+             << " programs " << count;
+   const char* names[kSelfModifyingRegisterCount] = {
+       "swap", "delete", "add", "mutate"};
+   for (size_t rate = 0; rate < kSelfModifyingRegisterCount; ++rate) {
+      const double start_rate = count == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                           : start[rate] * scale;
+      std::cout << " start_" << names[rate] << ' ' << start_rate;
+   }
+   for (size_t rate = 0; rate < kSelfModifyingRegisterCount; ++rate) {
+      const double output_rate = count == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                            : output[rate] * scale;
+      std::cout << " output_" << names[rate] << ' ' << output_rate;
+   }
+   std::cout << std::endl;
+   std::cout.precision(precision);
+}
+
 void TPG::LogReplaySelfModifyingRates(const EvalData& eval_data) {
    if (GetParam<int>("replay") == 0 || eval_data.tm == nullptr) {
+      return;
+   }
+   if (HaveParam("replay_rate_constants") &&
+       !GetParam<std::string>("replay_rate_constants").empty()) {
       return;
    }
 
