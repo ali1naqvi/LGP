@@ -4221,6 +4221,16 @@ void TPG::ReadCheckpoint(long t, int phase, bool fromString,
 void TPG::ResumeTrainingFromCheckpoint() {
    ReadCheckpoint(GetParam<int>("checkpoint_in_t"),
                   GetParam<int>("checkpoint_in_phase"), false, "");
+   if (MutationRateGenome::FreezesTransferRates(params_)) {
+      // Snapshot restored source outputs before any target-task evaluation.
+      // Descendants and resumed target checkpoints carry their frozen genes.
+      for (const auto& [id, program] : program_pop_) {
+         if (program->mutation_rate_genome_.genes.empty()) {
+            program->mutation_rate_genome_.SetFrozenRates(
+                program->MutationProbabilities(params_));
+         }
+      }
+   }
    // ReadCheckpoint restores the saved generation. Training starts after it;
    // the first evaluation establishes fitness for the restored population.
    state_["t_current"] = GetState("t_start");

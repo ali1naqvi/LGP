@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -26,6 +27,15 @@ class MutationRateGenome {
       if (it == params.end()) return fallback;
       if (it->second.type() == typeid(int)) return std::any_cast<int>(it->second);
       return std::any_cast<double>(it->second);
+   }
+
+   static bool FreezesTransferRates(const Params& params) {
+      return Number(params, "freeze_transfer_mutation_rates", 0) != 0;
+   }
+
+   void SetFrozenRates(const std::array<double, 4>& rates) {
+      genes = {{"p_instructions_swap", rates[0]}, {"p_instructions_delete", rates[1]},
+               {"p_instructions_add", rates[2]}, {"p_instructions_mutate", rates[3]}};
    }
 
    static MutationRateGenome FromParams(const Params& params) {
@@ -74,7 +84,7 @@ class MutationRateGenome {
 
    // Called once per selected offspring program, before all instruction passes.
    void Mutate(const Params& params, std::mt19937& rng) {
-      if (genes.empty()) return; // Disabled mode consumes no random numbers.
+      if (genes.empty() || FreezesTransferRates(params)) return;
       const double sigma = Number(params, "genome_rate_sigma", 0.2);
       if (sigma == 0.0) return;
       const double lo = Number(params, "genome_rate_min", 1e-6);
@@ -98,7 +108,11 @@ class MutationRateGenome {
    void Decode(const std::string& token, const Params& params) {
       if (token.rfind("MRG1|", 0) != 0)
          throw std::invalid_argument("Unsupported mutation-rate genome checkpoint version");
-      const auto configured = FromParams(params);
+      auto configured = FromParams(params);
+      const bool frozen = FreezesTransferRates(params);
+      if (frozen) configured.SetFrozenRates({});
+      const double lo = frozen ? 0.0 : Number(params, "genome_rate_min", 1e-6);
+      const double hi = frozen ? 1.0 : Number(params, "genome_rate_max", 1.0 - 1e-6);
       std::map<std::string, double> restored;
       std::istringstream input(token.substr(5));
       std::string field;
@@ -112,8 +126,7 @@ class MutationRateGenome {
          const double p = std::stod(number, &used);
          if (!configured.genes.count(name) || restored.count(name) ||
              used != number.size() || !std::isfinite(p) ||
-             p < Number(params, "genome_rate_min", 1e-6) ||
-             p > Number(params, "genome_rate_max", 1.0 - 1e-6))
+             p < lo || p > hi)
             throw std::invalid_argument("Checkpoint mutation-rate genes/bounds disagree with configuration");
          restored.emplace(name, p);
       }

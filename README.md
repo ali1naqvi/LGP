@@ -654,3 +654,28 @@ receive the same ID across edits and operators. The summaries report mean
 distinct offspring behaviors per eligible parent and operator, both including
 and excluding offspring that reproduce the parent behavior. Counts describe
 the sampled edits; operators with fewer eligible positions can have fewer draws.
+
+### Runtime transfers with pre-transfer mutation rates frozen on Narval
+
+Build the updated `TPGExperimentMPI`, load the usual project modules, and submit
+from the repository root with `TPG` pointing to this checkout.
+
+```bash
+export TPG="$PWD"
+sbatch scripts/run/transfer-runtime-frozen.slurm
+```
+
+The array runs the six directed transfers between Pendulum, Acrobot and
+MountainCarContinuous. Each task resumes the matching runtime checkpoint at
+generation 5,000 and runs through generation 10,000 by default. At resume, each
+program's four saved reproduction probabilities become fixed inherited values
+for target-task mutation. The runtime registers still execute normally.
+Results use the `execution_modified_rates_frozen` variant suffix.
+
+Array indices 1–20 are Pendulum to Acrobot, 21–40 Pendulum to MountainCar,
+41–60 MountainCar to Acrobot, 61–80 MountainCar to Pendulum,
+81–100 Acrobot to MountainCar, and 101–120 Acrobot to Pendulum. Each block
+uses seeds 1–20 in order. Use an `sbatch --array` override for a subset.
+If the checkout is missing Acrobot source seed 18, omit indices 98 and 118.
+The launcher accepts the last absolute generation followed by the existing
+transfer runner options. Pass `10000 --dry-run` to inspect the selected tasks.

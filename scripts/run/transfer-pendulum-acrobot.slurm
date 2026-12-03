@@ -20,7 +20,7 @@ set -euo pipefail
 variant=${1:-execution_modified_rates}
 last_generation=${2:-10000}
 case "$variant" in
-    fixed_rates|fixed_individual|execution_modified_rates) ;;
+    fixed_rates|fixed_individual|execution_modified_rates|execution_modified_rates_frozen) ;;
     *) echo "Unknown variant: $variant" >&2; exit 2 ;;
 esac
 # Forward --output-dir or --fresh after the two positionals.

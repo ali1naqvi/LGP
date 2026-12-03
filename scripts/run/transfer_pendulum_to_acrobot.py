@@ -33,6 +33,31 @@ def training_only_config(config: str) -> str:
     )
 
 
+FROZEN_RUNTIME = "execution_modified_rates_frozen"
+RUNTIME = "execution_modified_rates"
+
+
+def freeze_transfer_config(config: str, source: Path, variant: str) -> str:
+    if variant != FROZEN_RUNTIME:
+        return config
+    programs, states = set(), set()
+    with source.open() as stream:
+        for line in stream:
+            if line.startswith("RegisterMachine:"):
+                programs.add(line.split(":", 2)[1])
+            elif line.startswith("self_modifying_state:"):
+                states.add(line.split(":", 2)[1])
+    if not programs or programs != states:
+        raise ValueError(f"Expected saved runtime rates for every program: {source}")
+    config, replacements = re.subn(
+        r"^  self_modifying: 1\b.*$", r"\g<0>\n  freeze_transfer_mutation_rates: 1",
+        config, flags=re.MULTILINE,
+    )
+    if replacements != 1:
+        raise ValueError("Expected a self-modifying runtime configuration")
+    return config
+
+
 def completed_checkpoint(path: Path) -> bool:
     if not path.is_file():
         return False
@@ -88,7 +113,7 @@ def validate_all_operator_checkpoint(path: Path) -> None:
 
 
 def source_checkpoint(variant: str, seed: int, source_dir: Path) -> Path:
-    path = source_dir / SOURCE_CONFIGS[variant] / "checkpoints" / f"cp.{GENERATION}.{seed}.0.rslt"
+    path = source_dir / SOURCE_CONFIGS[RUNTIME if variant == FROZEN_RUNTIME else variant] / "checkpoints" / f"cp.{GENERATION}.{seed}.0.rslt"
     if checkpoint_generation(path, seed) != GENERATION:
         raise ValueError(f"Transfer requires generation 5000: {path}")
     if variant == "fixed_individual":
@@ -115,9 +140,9 @@ def match_checkpoint_registers(config: str, checkpoint: Path) -> str:
 
 
 def experiment_configs(variant: str) -> tuple[str, str]:
-    source = ROOT / "configs" / f"{SOURCE_CONFIGS[variant]}.yaml"
+    source = ROOT / "configs" / f"{SOURCE_CONFIGS[RUNTIME if variant == FROZEN_RUNTIME else variant]}.yaml"
     if not source.exists():
-        source = ROOT / "configs" / "done" / f"{SOURCE_CONFIGS[variant]}.yaml"
+        source = ROOT / "configs" / "done" / f"{SOURCE_CONFIGS[RUNTIME if variant == FROZEN_RUNTIME else variant]}.yaml"
     pendulum = training_only_config(source.read_text())
     # Disable new non-scalar instructions; existing checkpoint instructions
     # are preserved by ReadCheckpoint even when their operations are disabled.
@@ -184,6 +209,7 @@ def run_transfer(variant: str, seed: int, args: argparse.Namespace) -> None:
     else:
         source = source_checkpoint(variant, seed, args.source_dir)
         acrobot_config = match_checkpoint_registers(acrobot_config, source)
+        acrobot_config = freeze_transfer_config(acrobot_config, source, variant)
         mode = "existing_checkpoint"
         description = str(source)
     print(f"{variant} seed {seed}: {description} → Acrobot 5001–{args.generations}; {destination}", flush=True)
@@ -193,7 +219,7 @@ def run_transfer(variant: str, seed: int, args: argparse.Namespace) -> None:
     manifest = {
         "variant": variant, "seed_tpg": seed, "seed_aux": args.seed_aux,
         "transfer_after_generation": GENERATION,
-        "source_config": SOURCE_CONFIGS[variant],
+        "source_config": SOURCE_CONFIGS[RUNTIME if variant == FROZEN_RUNTIME else variant],
         "source_mode": mode,
         "source_checkpoint": str(source),
         "source_checkpoint_sha256": None if args.fresh else hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -225,7 +251,7 @@ def run_transfer(variant: str, seed: int, args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("variant", nargs="?", default="execution_modified_rates",
-                        choices=[*SOURCE_CONFIGS, "all"],
+                        choices=[*SOURCE_CONFIGS, FROZEN_RUNTIME, "all"],
                         help="Mutation variant (default: execution_modified_rates)")
     seeds = parser.add_mutually_exclusive_group()
     seeds.add_argument("--seed", type=int, help="Run one seed")
@@ -244,6 +270,8 @@ def main() -> None:
                         help="Train a new scalar-only Pendulum population instead of reusing a checkpoint")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without launching runs")
     args = parser.parse_args()
+    if args.fresh and args.variant == FROZEN_RUNTIME:
+        parser.error("Frozen runtime transfer requires an existing source checkpoint")
     if args.generations <= GENERATION:
         parser.error("--generations must exceed 5000")
     if args.processes < 2 or args.jobs < 1:
