@@ -656,8 +656,10 @@ To run the checks without submitting arrays on a compute node, use
 To submit a subset, append one or more `--generation NUMBER` options to the
 `sbatch` command. Explicitly requested generations must have usable checkpoints.
 Outputs and summaries are under `gen_NUMBER/`.
-The default Slurm account is `def-skelly`. Per generation, up to three arrays
-evaluate all 1,000 parents per checkpoint, followed by a dependent summary job.
+The default Slurm account is `def-skelly`. One array runs at most 60 tasks,
+one per environment and seed, with up to 16 running concurrently. Each task
+walks its available generations and saves progress every 25 parents out of
+1,000. One summary job follows successful completion of the entire array.
 Reissuing the submit command with the same output directory skips completed
 parents and checks the worker, config and checkpoint hashes.
 

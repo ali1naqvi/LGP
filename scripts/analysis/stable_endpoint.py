@@ -135,27 +135,41 @@ def prepare(out, manifest):
         path.write_text(json.dumps(manifest, indent=2))
 
 
-def submit(out, jobs):
-    arrays = []
-    for variant, meta in jobs.items():
-        seeds = meta["seeds"]
-        response = subprocess.check_output(["sbatch", "--parsable", f"--array=0-{len(seeds)*40-1}%16",
-                        str(ROOT / "scripts/run/stable-endpoint.slurm"), str(out), variant], text=True)
-        job = response.strip().split(";")[0]
-        arrays.append(job)
-        print(f"Submitted {variant}: {job}", flush=True)
-    subprocess.run(["sbatch", "--dependency=afterok:" + ":".join(arrays), "--cpus-per-task=1",
-                    str(ROOT / "scripts/run/stable-endpoint.slurm"), str(out), "summarize"], check=True)
+def submit(out, cohorts):
+    # One array slot per environment/seed, independent of checkpoint count.
+    script = str(ROOT / "scripts/run/stable-endpoint.slurm")
+    generations = ",".join(map(str, sorted(cohorts)))
+    slots = sorted({VARIANTS.index(v) * 20 + int(seed) - 1
+                    for jobs in cohorts.values() for v, meta in jobs.items()
+                    for seed in meta["seeds"]})
+    array = ",".join(map(str, slots))
+    response = subprocess.check_output(
+        ["sbatch", "--parsable", f"--array={array}%16", script, str(out), "trajectory", generations],
+        text=True)
+    job = response.strip().split(";")[0]
+    print(f"Submitted {len(slots)} seed tasks in array {job}", flush=True)
+    subprocess.run(["sbatch", f"--dependency=afterok:{job}", "--kill-on-invalid-dep=yes",
+                    "--cpus-per-task=1", "--time=01:00:00", script, str(out), "summarize",
+                    generations], check=True)
+
+
+def trajectory(out, generations, index):
+    variant, seed = VARIANTS[index // 20], index % 20 + 1
+    for generation in generations:
+        folder = out / f"gen_{generation}"
+        manifest = json.loads((folder / PLAN).read_text())
+        if str(seed) in manifest["cohorts"].get(variant, {}).get("seeds", {}):
+            print(f"{variant} seed {seed}, generation {generation}", flush=True)
+            task(folder, variant, seed)
 
 
 def result_dir(out, variant, seed):
     return out / variant / f"seed_{seed}"
 
 
-def task(out, variant, index):
+def task(out, variant, seed):
     manifest = json.loads((out / PLAN).read_text())
     meta = manifest["cohorts"][variant]
-    seed = sorted(map(int, meta["seeds"]))[index // 40]
     streaming = manifest.get("stream_edits", False)
     worker = ROOT / "build" / ("stable-summary" if streaming else "stable-endpoint") / "neutrality_worker"
     cp, cfg = checkpoint(variant, seed, manifest["generation"]), config(variant)
@@ -163,7 +177,6 @@ def task(out, variant, index):
         raise ValueError("Worker or inputs differ from manifest")
     dest = result_dir(out, variant, seed)
     dest.mkdir(parents=True, exist_ok=True)
-    start = index % 40 * BLOCK
     with closing(sqlite3.connect(dest / "neutrality.sqlite", timeout=120)) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS parents (parent INTEGER PRIMARY KEY, summary TEXT NOT NULL)")
         saved = {row[0] for row in conn.execute("SELECT parent FROM parents")}
@@ -183,11 +196,12 @@ def task(out, variant, index):
                                     str(manifest["edits_per_operator"]), str(parent), str(manifest["generation"])], check=True)
                     summary = parent_summary(raw, Path(str(raw) + ".rates"), open, manifest)
             return parent, json.dumps(summary)
-        pending = [parent for parent in range(start, start + BLOCK) if parent not in saved]
+        pending = [parent for parent in range(1000) if parent not in saved]
         with ThreadPoolExecutor(int(os.environ.get("SLURM_CPUS_PER_TASK", 1))) as pool:
-            results = list(pool.map(one, pending))
-        with conn:
-            conn.executemany("INSERT OR IGNORE INTO parents VALUES (?, ?)", results)
+            for start in range(0, len(pending), BLOCK):
+                results = list(pool.map(one, pending[start:start + BLOCK]))
+                with conn:
+                    conn.executemany("INSERT OR IGNORE INTO parents VALUES (?, ?)", results)
 
 
 def parent_summary(path, rates_path, opener, manifest):
@@ -281,17 +295,16 @@ def preflight(out, selected=None, edits=EDITS, launch=False):
         manifest = {"stream_edits": True, "generation": generation, "edits_per_operator": edits,
                     "worker": fingerprint, "cohorts": jobs}
         prepare(out / f"gen_{generation}", manifest)
-    for generation, jobs in cohorts.items():
-        submit(out / f"gen_{generation}", jobs)
+    submit(out, cohorts)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["plan","smoke","submit","task","summarize"])
+    p.add_argument("command", choices=["plan","smoke","submit","trajectory","summarize"])
     p.add_argument("--out", type=Path, default=ROOT / "experiments/stable_endpoint")
     p.add_argument("--generation", type=int, action="append", help="Limit plan/submit to this generation (repeatable)")
     p.add_argument("--edits-per-operator", type=int, default=EDITS, help="Independent edits per parent per eligible operator for submit (default: 50)")
-    p.add_argument("--variant", choices=VARIANTS)
+    p.add_argument("--generations", type=lambda value: list(map(int, value.split(","))))
     p.add_argument("--index", type=int)
     args = p.parse_args()
     if args.edits_per_operator < 1:
@@ -301,5 +314,10 @@ if __name__ == "__main__":
     if args.command == "plan": plan(args.generation)
     elif args.command in ("smoke", "submit"):
         preflight(out, args.generation, args.edits_per_operator, launch=args.command == "submit")
-    elif args.command == "task": task(out, args.variant, args.index)
-    else: summarize(out)
+    elif args.command == "trajectory":
+        trajectory(out, args.generations, args.index)
+    elif args.generations:
+        for generation in args.generations:
+            summarize(out / f"gen_{generation}")
+    else:
+        summarize(out)

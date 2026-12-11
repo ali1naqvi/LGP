@@ -48,10 +48,10 @@ class NeutralityPreflight(unittest.TestCase):
             events.append(("test", args[4], args[3]))
             return "1", {"point": [2]}
         with patch.object(assay, "stream_parent", side_effect=run), patch.object(
-                assay, "submit", side_effect=lambda out, jobs: events.append(out.name)):
+                assay, "submit", side_effect=lambda out, jobs: events.append(sorted(jobs))):
             assay.preflight(self.out, launch=True)
         self.assertEqual(events, [("test", 0, 3)] * 2 + [("test", 5000, 9)] * 2
-                         + ["gen_0", "gen_2500", "gen_5000"])
+                         + [[0, 2500, 5000]])
         with (self.out / "checkpoint_inventory.csv").open() as stream:
             rows = list(csv.DictReader(stream))
         self.assertEqual(len(rows), 51 * 3 * 20)
@@ -70,6 +70,25 @@ class NeutralityPreflight(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Non-reproducible"):
                     assay.preflight(self.out, [0], launch=True)
             submit.assert_not_called()
+
+    def test_one_array_for_all_generations(self):
+        jobs = {v: {"seeds": {str(i): "hash" for i in range(1, 21)}} for v in assay.VARIANTS}
+        with patch.object(assay.subprocess, "check_output", return_value="123;cluster") as array, \
+             patch.object(assay.subprocess, "run") as summary:
+            assay.submit(self.out, {g: jobs for g in range(0, 5001, 100)})
+        array.assert_called_once()
+        self.assertIn("--array=" + ",".join(map(str, range(60))) + "%16", array.call_args.args[0])
+        summary.assert_called_once()
+        self.assertIn("--dependency=afterok:123", summary.call_args.args[0])
+
+    def test_skip_missing_seed(self):
+        self.checkpoint(0, 3)
+        self.checkpoint(100, 4)
+        with patch.object(assay, "smoke_tests"), patch.object(assay, "submit"):
+            assay.preflight(self.out, [0, 100], launch=True)
+        with patch.object(assay, "task") as task:
+            assay.trajectory(self.out, [0, 100], 2)
+            task.assert_called_once_with(self.out / "gen_0", self.variant, 3)
 
     def test_invalid_worker_output(self):
         row = dict(program="1", operator="point", matching_episodes="20",
