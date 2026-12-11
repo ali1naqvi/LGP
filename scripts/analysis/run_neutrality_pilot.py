@@ -59,7 +59,7 @@ def code_hash():
 
 
 def build(stable=False):
-    directory = ROOT / "build/stable-endpoint" if stable else BUILD
+    directory = ROOT / "build/stable-summary" if stable else BUILD
     directory.mkdir(parents=True, exist_ok=True)
     worker = directory / "neutrality_worker"
     stamp = directory / "build.json"

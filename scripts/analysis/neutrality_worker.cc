@@ -53,7 +53,7 @@ void configure(TPG& tpg, const std::string& config, int seed) {
        "seed_tpg=" + std::to_string(seed), "animate=0"};
    std::vector<char*> pointers; for (auto& a : args) pointers.push_back(a.data());
    tpg.SetParams(pointers.size(), pointers.data());
-   std::cout << "Configured " << config << std::endl;
+
    tpg.state_["n_task"] = 1; tpg.state_["active_task"] = 0;
    tpg.state_["phase"] = _TRAIN_PHASE;
    tpg.params_["n_point_aux_double"] = 3;
@@ -82,26 +82,21 @@ struct Trace {
 // Each episode is independent: initialize all memory from inherited constants.
 // This intentionally differs from training's cross-episode state carryover.
 Trace evaluate(TPG& tpg, RegisterMachine& original, unsigned seed,
-               const Trace* probe = nullptr, bool preserve_instructions = false, bool actions_and_reward_only = false, bool reproduction_replay = false) {
+               const Trace* probe = nullptr, bool preserve_instructions = false, bool actions_and_reward_only = false) {
    auto env = environment(tpg);
    std::mt19937 cloning(713), rng(seed);
    auto clone_state = tpg.state_;
    // The offspring constructor can remap decoy register operands. An isolated
    // edit assay must execute exactly the encoded parent or edited sequence.
-   std::unique_ptr<RegisterMachine> instance;
-   if (!reproduction_replay) instance = preserve_instructions
+   auto instance = preserve_instructions
        ? std::make_unique<RegisterMachine>(original)
        : std::make_unique<RegisterMachine>(original, tpg.params_, clone_state, cloning);
-   auto& p = reproduction_replay ? original : *instance;
+   auto& p = *instance;
    p.matrix_modulation = tpg.GetParam<int>("matrix_modulation") != 0;
    p.coordination_allowed = tpg.GetParam<int>("dynamic_lgp") != 0;
-   if (reproduction_replay) {
-      team::InitProgramMemory(&p, tpg.params_);
-   } else {
-      for (auto* memory : p.private_memory_)
-         memory->working_memory_.assign(memory->const_memory_.begin(), memory->const_memory_.end());
-      p.SeedSelfModifyingWorkingFromConstants(tpg.params_);
-   }
+   for (auto* memory : p.private_memory_)
+      memory->working_memory_.assign(memory->const_memory_.begin(), memory->const_memory_.end());
+   p.SeedSelfModifyingWorkingFromConstants(tpg.params_);
    p.MarkIntrons(tpg.params_, p.n_memories_);
    auto eval = tpg.InitEvalData();
    eval.episode = 0;
@@ -149,22 +144,18 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
    int start = std::max(offset, 0);
    require(count > 0 && start + count <= int(teams.size()), "Invalid sample size");
    require(draws >= 1, "Expected positive offspring count");
-   std::ofstream out(argv[6]);
+   const bool stream_results = offset >= 0 && std::string(argv[6]) == "-";
+   std::ofstream file;
+   if (!stream_results) file.open(argv[6]);
+   std::ostream& out = stream_results ? std::cout : file;
    if (offset >= 0) {
-      out << "operator,draw,matching_episodes,delta_fitness,rate_trace_id,behavior_id\n";
+      out << "program,operator,parent_rate,matching_episodes,delta_fitness,behavior_id\n";
    } else {
       out << "seed,program,operator,matching_episodes,total_episodes,parent_rate"
           << (draws > 1 ? ",draw" : "")
           << (pendulum ? ",parent_mean_return,mutant_mean_return,delta_fitness" : "") << '\n';
    }
    out << std::setprecision(17);
-   std::ofstream rate_file;
-   if (offset >= 0) {
-      rate_file.open(std::string(argv[6]) + ".rates");
-      require(bool(rate_file), "Cannot open mutation rate output");
-      rate_file << "rate_trace_id,swap_rate,delete_rate,insert_rate,point_rate,program,parent_mean_return,parent_checkpoint_swap,parent_checkpoint_delete,parent_checkpoint_insert,parent_checkpoint_point\n"
-                << std::setprecision(17);
-   }
    for (int i = start; i < start + count; ++i) {
       if (offset >= 0) {
          std::seed_seq edit_seed{784123, seed, i};
@@ -185,30 +176,6 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
          for (auto* ins : program.instructions_effective_) key += ins->ToString() + ":";
          return key;
       };
-      std::map<Rates, size_t> rate_ids;
-      auto rate_id = [&](RegisterMachine& program) {
-         RegisterMachine replay(program);
-         replay.SeedSelfModifyingWorkingFromConstants(context.params_);
-         for (unsigned episode = 1; episode <= 20; ++episode)
-            evaluate(context, replay, episode * 42, nullptr, true, true, true);
-         const auto rates = replay.MutationProbabilities(context.params_);
-         for (double rate : rates) require(std::isfinite(rate), "Non-finite mutation probability");
-         auto [entry, inserted] = rate_ids.emplace(rates, rate_ids.size());
-         const auto id = entry->second;
-         if (inserted) {
-            rate_file << id;
-            write_rates(rate_file, rates);
-            if (id == 0) {
-               rate_file << ',' << parent->id_ << ',' << parent_mean;
-               write_rates(rate_file, parent->MutationProbabilities(context.params_));
-            } else {
-               rate_file << ",,,,,,";
-            }
-            rate_file << '\n';
-         }
-         return id;
-      };
-      if (offset >= 0) rate_id(*parent);
       // IDs are local to a parent and shared across its four operators.
       using Behavior = std::vector<std::vector<double>>;
       std::map<Behavior, size_t> behaviors;
@@ -217,8 +184,8 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
          for (const auto& episode : baseline) reference.push_back(episode.actions);
          behaviors.emplace(std::move(reference), 0);
       }
-      std::unordered_map<std::string, std::tuple<int,double,size_t,size_t>> cache;
-      if (pendulum || offset >= 0) cache.emplace(signature(*parent), std::make_tuple(20, parent_mean, size_t{0}, size_t{0}));
+      std::unordered_map<std::string, std::tuple<int,double,size_t>> cache;
+      if (pendulum || offset >= 0) cache.emplace(signature(*parent), std::make_tuple(20, parent_mean, size_t{0}));
       for (int replicate = 1; replicate <= draws; ++replicate) {
          for (int op = 0; op < 4; ++op) {
             RegisterMachine child(*parent);
@@ -249,14 +216,13 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
                code.insert(code.begin()+draw(n+1),ins);
             } else code[j]->Mutate(false, context._ops, child.observation_buff_size_, rng);
             child.RepairDecoyOperands(rng);
-            size_t trace_id = 0;
             size_t behavior_id = 0;
             int matches = 0;
             double mutant_mean = 0;
             auto key = (pendulum || offset >= 0) ? signature(child) : std::string{};
             auto cached = cache.find(key);
             if (cached != cache.end()) {
-               std::tie(matches, mutant_mean, trace_id, behavior_id) = cached->second;
+               std::tie(matches, mutant_mean, behavior_id) = cached->second;
             } else {
                Behavior behavior;
                for (unsigned ep = 1; ep <= 20; ++ep) {
@@ -268,15 +234,14 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
                   }
                }
                if (offset >= 0) {
-                  trace_id = rate_id(child);
                   behavior_id = behaviors.emplace(std::move(behavior), behaviors.size()).first->second;
                }
-               if (pendulum || offset >= 0) cache.emplace(key, std::make_tuple(matches, mutant_mean, trace_id, behavior_id));
+               if (pendulum || offset >= 0) cache.emplace(key, std::make_tuple(matches, mutant_mean, behavior_id));
             }
             const char* names[] = {"swap","delete","insert","point"};
             if (offset >= 0) {
-               out << names[op] << ',' << replicate << ',' << matches << ',' << mutant_mean - parent_mean
-                   << ',' << trace_id << ',' << behavior_id;
+               out << parent->id_ << ',' << names[op] << ',' << rates[op] << ',' << matches
+                   << ',' << mutant_mean - parent_mean << ',' << behavior_id;
             } else {
                out << seed << ',' << parent->id_ << ',' << names[op] << ',' << matches << ",20," << rates[op];
                if (draws > 1) out << ',' << replicate;
@@ -286,11 +251,8 @@ int isolated_actions(char** argv, int draws, bool pendulum, int offset = -1, int
          }
       }
    }
-   if (offset >= 0) {
-      rate_file.close();
-      require(bool(rate_file), "Cannot write mutation rates");
-   }
-   out.close();
+   if (stream_results) out.flush();
+   else file.close();
    require(bool(out), "Cannot write results");
    return 0;
 }

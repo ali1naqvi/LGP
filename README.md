@@ -190,8 +190,35 @@ at a time. The runs use the parent configurations' 5,000-generation horizon and
 
 ### Classic-control mutation register order
 
-Rebuild `TPGExperimentMPI` and submit
-`sbatch scripts/run/changed-mutation-order.slurm` from the repository root.
+To rerun the 300 affected controls, load the usual build and MPI modules on
+the cluster and submit from the repository root with an existing configured
+Release build directory.
+
+```bash
+sbatch scripts/run/rerun-mutation-controls.slurm
+```
+
+The preparation job rebuilds `TPGExperimentMPI` and snapshots the executable,
+configs and launch scripts under `experiments/verified_mutation_controls/<job-id>/`.
+It submits 15 checks through generation 2, one per environment and condition
+using seed 1. Slurm releases the 300 full runs only after all 15 succeed.
+Each stage allows four concurrent jobs with 21 MPI tasks each. The full runs
+use seeds 1–20 through generation 5000. The fresh shuffle and fixed 0.2 and 0.4
+initializations are excluded.
+
+Each run checks the snapshot hashes and verifies all 1,000 founders before
+training. Distinct values on private copies test the actual mutation probability
+reader. The inherited condition must cover all 24 orders. Random initialization
+must vary across founders in each of S2–S6. The launcher also checks generation-zero
+selection rates, the last generation and the checkpoint's per-program order tags.
+Inspect `smoke/passed-*` and the per-run `logs/train.std` and `logs/train.err`
+if verification fails. Correct the failure and resubmit the preparation job to
+create a separate batch. Existing experiments are left intact.
+
+Full results are in `full/changed_mutation_order/<environment>/<variant>/seed_<n>/`
+and `full/classic_control_evolved_constants/<environment>/initial_random/seed_<n>/`
+beneath that batch directory. Use the saved `parameters.yaml` for replay.
+
 The `changed_mutation_order` variants use the same three cyclic rotations in
 Acrobot, Pendulum, and MountainCarContinuous.
 
@@ -208,11 +235,9 @@ permutation of S2–S5 independently for each founder. The draw uses the
 evolution seed and founder program ID. Offspring inherit their parent's
 assignment, and each program's checkpoint record stores it.
 
-Each environment and variant uses seeds 1–20 and 5,000 generations, for 240
-runs. Tasks 1–180 are the rotations. Submit with `--array=181-240%4` to run
-the 60 randomized jobs by themselves. Each run saves its settings in
-`parameters.yaml` under `experiments/changed_mutation_order/`. Use that config
-for replay or resume.
+The original `changed-mutation-order.slurm` used tasks 1–180 for the rotations
+and 181–240 for inherited random order. The verified rerun uses its own array
+numbering and checks.
 
 ### 5. Plot results
 
@@ -610,14 +635,27 @@ for both the checkout and output directory.
 sbatch scripts/run/neutrality-experiments.slurm
 ```
 
-The launcher submits the 50-edit trajectory to `$SCRATCH/lgp-stable-trajectory` and
-the 1,000-edit generation-5000 assay to `$SCRATCH/lgp-stable-endpoint-1000`.
-To preview checkpoint coverage, run `python3 scripts/analysis/stable_endpoint.py plan`.
+The launcher runs the 50-edit trajectory only. Generation 5000 is included
+once when available. Before submitting any arrays, the preparation job scans
+the Narval checkout for phase-0 checkpoints from generation 0 through 5000
+at intervals of 100, for seeds 1–20 in each environment. It checks the seed,
+generation, end marker and counts of teams and programs. Missing or invalid
+checkpoints are listed and skipped. The inventory, including SHA-256 hashes,
+is saved in `$SCRATCH/lgp-stable-trajectory-summary/checkpoint_inventory.csv`.
+A single available generation triggers a warning. An empty inventory stops submission.
 
-The trajectory assay discovers saved phase-0 checkpoints at multiples of 100 for Acrobot, Pendulum
-and MountainCarContinuous, using available training seeds in 1–20. The plan
-prints coverage per discovered generation. To submit in batches, add one or more
-`--generation NUMBER` options. Outputs and summaries are under `gen_NUMBER/`.
+The worker tests the earliest and latest available checkpoints in each environment
+using the first available seed at each generation. It evaluates one parent twice
+with up to two edits per eligible operator and all 20 episodes. Both summaries
+must be valid and identical before any trajectory arrays are submitted.
+Inspect `submit-neutrality-<job-id>.out` for coverage and smoke-test results.
+
+To check coverage alone, run `python3 scripts/analysis/stable_endpoint.py plan`.
+To run the checks without submitting arrays on a compute node, use
+`python3 scripts/analysis/stable_endpoint.py smoke --out "$SCRATCH/lgp-stable-trajectory-summary"`.
+To submit a subset, append one or more `--generation NUMBER` options to the
+`sbatch` command. Explicitly requested generations must have usable checkpoints.
+Outputs and summaries are under `gen_NUMBER/`.
 The default Slurm account is `def-skelly`. Per generation, up to three arrays
 evaluate all 1,000 parents per checkpoint, followed by a dependent summary job.
 Reissuing the submit command with the same output directory skips completed
@@ -629,24 +667,14 @@ Each edit is isolated. All controllers use episode seeds 1–20 and reset workin
 memory from inherited constants before each episode. Fitness change is mutant
 minus parent mean episode return. Action neutrality requires the applied actions
 to match at every timestep in all 20 episodes. Fitness neutrality uses exact
-equality of mean return. Per-parent compressed CSV files retain the individual
-edits. The summary files `by_seed.csv` and `by_environment.csv` weight eligible
+equality of mean return. Workers stream individual edits in memory and save only per-parent operator
+statistics in one `neutrality.sqlite` database per environment, seed and generation.
+Parent mutation rates come directly from the training checkpoint. No extra
+rate replay runs, edit files or action traces are saved. The summary directories
+are separate from older runs so their manifests and worker hashes remain intact. The summary files `by_seed.csv` and `by_environment.csv` weight eligible
 parents equally within each seed and eligible seeds equally within each environment.
 
-Each per-parent edit CSV links to its companion `parent_NNNN.rates.csv.gz`
-through `rate_trace_id`, which is local to that parent. Trace 0 is the parent.
-Each distinct vector of four reproduction-time probabilities is stored once
-per parent. ID 0 also stores the program ID, baseline mean return and the
-parent's checkpoint mutation probabilities. Each edit retains its operator,
-draw number, matching-episode count, fitness change and both IDs. Mutants with
-the same effective instruction sequence reuse evaluation results within a parent.
-To obtain them, replay starts from inherited constants and carries the expressed
-rates across a batch of 20 episodes using training's episode-start memory reset
-and episode seeds multiplied by 42. The worker reads the probabilities once,
-after the batch, using the same accessor as instruction mutation. This replay
-is separate from the independent episodes used to score fitness and action
-neutrality. Use a fresh output root if you previously submitted this assay with
-a different rate output format.
+Existing paired edit and rate CSVs can supply completed parents when resuming.
 
 Within a parent, `behavior_id` identifies the full applied-action sequences on
 all 20 episodes. ID zero denotes the parent behavior. Repeated trajectories

@@ -1848,6 +1848,68 @@ bool compareByDistance(const distanceInstance& a, const distanceInstance& b) {
 }
 
 /******************************************************************************/
+// The expected condition is supplied separately on the command line. Older
+// executables reject this unknown option even if they silently accept new YAML.
+static void VerifyMutationFounders(TPG& tpg, const std::string& condition) {
+   using Order = std::array<size_t, 4>;
+   const std::map<std::string, Order> fixed{
+       {"rotation_1", {5,2,3,4}}, {"rotation_2", {4,5,2,3}},
+       {"rotation_3", {3,4,5,2}}, {"initial_random", {2,3,4,5}}};
+   const bool random_order = condition == "randomized_per_individual";
+   const bool random_values = condition == "initial_random";
+   auto check = [&](bool ok, const char* reason) {
+      if (!ok) throw std::runtime_error("Mutation verification failed for " + condition + ": " + reason);
+   };
+   check(random_order || fixed.count(condition), "unknown condition");
+   check(tpg.GetParam<int>("shuffle_self_modifying_rates_per_offspring") == 0 &&
+         tpg.GetParam<int>("reset_self_modifying_before_mutation") == 0 &&
+         tpg.GetParam<int>("randomize_self_modifying_constants") == int(random_values) &&
+         tpg.GetParam<int>("randomize_self_modifying_register_order") == int(random_order) &&
+         (!random_order || tpg.GetParam<int>("self_modifying_register_rotation") == 0),
+         "unexpected configuration");
+   check(tpg.program_pop_.size() == 1000, "expected 1000 founders");
+   std::set<Order> orders;
+   std::array<std::set<double>, 5> values;
+   for (const auto& [id, program] : tpg.program_pop_) {
+      check(program->self_modifying_, "self-modification disabled");
+      const Order order = program->RateRegisters(tpg.params_);
+      Order sorted = order;
+      std::sort(sorted.begin(), sorted.end());
+      check(sorted == Order{2,3,4,5} && (random_order || order == fixed.at(condition)),
+            "wrong register assignment");
+      orders.insert(order);
+      auto& memory = *program->private_memory_.at(MemoryEigen::kScalarType_);
+      for (size_t reg = 2; reg <= 6; ++reg) {
+         const double raw = memory.const_memory_.at(reg)(0,0);
+         check(std::isfinite(raw) && raw == memory.working_memory_.at(reg)(0,0),
+               "invalid initial working memory");
+         check(random_values ? std::abs(raw) <= 1.0 :
+               std::abs(SelfModifyingRawTendencyToProbability(raw) - 0.1) < 1e-12,
+               "unexpected initial constant");
+         values[reg-2].insert(raw);
+      }
+      // All four fixed rates start equal. Distinguish the physical registers
+      // on a private copy and exercise the actual mutation probability reader.
+      RegisterMachine probe(*program);
+      for (size_t reg = 2; reg <= 5; ++reg)
+         probe.private_memory_[0]->working_memory_[reg](0,0) = double(reg) - 3.0;
+      const auto rates = probe.MutationProbabilities(tpg.params_);
+      for (size_t op = 0; op < order.size(); ++op)
+         check(rates[op] == SelfModifyingRawTendencyToProbability(double(order[op]) - 3.0),
+               "operator reads the wrong register");
+   }
+   if (random_order) check(orders.size() == 24, "missing founder permutations");
+   if (random_values)
+      for (const auto& column : values)
+         check(column.size() > 900 && *column.begin() < -0.9 && *column.rbegin() > 0.9,
+               "insufficient initial variation");
+   std::cout << "VERIFIED_MUTATION " << condition << " seed=" << tpg.GetParam<int>("seed_tpg")
+             << " founders=" << tpg.program_pop_.size() << " orders=" << orders.size()
+             << " first_order=";
+   for (auto reg : *orders.begin()) std::cout << reg;
+   std::cout << " distinct_S2=" << values[0].size() << std::endl;
+}
+
 void TPG::InitTeams() {
    int max_discrete_action = GetParam<int>("n_discrete_action") > 0
                                  ? GetParam<int>("n_discrete_action") - 1
@@ -1895,6 +1957,10 @@ void TPG::InitTeams() {
       phyloRecord p;      // TODO(skelly): make pointer?
       phylo_graph_.insert(pair<long, phyloRecord>(new_team->id_, p));
       phylo_graph_[new_team->id_].gtime = 0;
+   }
+   if (HaveParam("verify_mutation_condition")) {
+      const auto condition = GetParam<std::string>("verify_mutation_condition");
+      if (!condition.empty()) VerifyMutationFounders(*this, condition);
    }
    oss << "InitTms Msz " << team_pop_.size() << " Lsz " << program_pop_.size()
        << " rSz " << GetRootTeamsInVec().size() << " mSz";
@@ -1962,6 +2028,7 @@ void TPG::SetParams(int argc, char** argv) {
    // Set this to 0 for the fixed-constant self-modification ablation.
    params_["evolve_self_modifying_constants"] = 1;
    params_["randomize_self_modifying_constants"] = 0;
+   params_["verify_mutation_condition"] = std::string("");
    params_["self_modifying_register_rotation"] = 0;
    params_["randomize_self_modifying_register_order"] = 0;
    params_["shuffle_self_modifying_rates_per_offspring"] = 0;

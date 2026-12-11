@@ -172,7 +172,7 @@ def parse_outcomes(stdout, team_id, episodes):
     return matches[0]
 
 
-def run_jobs(rows, episodes, experiment_filter=None, job_index=None):
+def run_jobs(rows, episodes, experiment_filter=None, job_index=None, run_directory=None):
     if experiment_filter:
         rows = [row for row in rows if row["experiment"] == experiment_filter]
     if job_index is not None:
@@ -189,7 +189,7 @@ def run_jobs(rows, episodes, experiment_filter=None, job_index=None):
         destination = job_path(row, episodes)
         if destination.exists():
             continue
-        directory = ROOT / "experiments" / row["experiment"]
+        directory = run_directory or ROOT / "experiments" / row["experiment"]
         launcher = (["srun", "--ntasks=1"] if os.environ.get("SLURM_JOB_ID")
                     else ["mpirun", "-np", "1"])
         command = launcher + [str(BINARY),
