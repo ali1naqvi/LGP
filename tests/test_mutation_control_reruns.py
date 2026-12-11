@@ -34,11 +34,11 @@ class MutationControls(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_text("old executable")
             binary.chmod(0o755)
-            for name, script in [("cmake", "exit 0"), ("sbatch", 'echo "$@" >> calls; echo "123;cluster"')]:
+            for name, script in [("cmake", "exit 0"), ("sbatch", 'if env | grep -q "^SLURM_MEM_PER_"; then exit 1; fi; echo "$@" >> calls; echo "123;cluster"')]:
                 path = root / name
                 path.write_text("#!/bin/bash\n" + script + "\n")
                 path.chmod(0o755)
-            env = dict(os.environ, SLURM_SUBMIT_DIR=folder, SLURM_JOB_ID="10",
+            env = dict(os.environ, SLURM_SUBMIT_DIR=folder, SLURM_JOB_ID="10", SLURM_MEM_PER_NODE="16384",
                        PATH=folder + os.pathsep + os.environ["PATH"])
             command = ["bash", str(ROOT / "scripts/run/rerun-mutation-controls.slurm")]
             result = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -54,6 +54,20 @@ class MutationControls(unittest.TestCase):
             self.assertIn("--dependency=afterok:123 ", full)
             self.assertIn("--kill-on-invalid-dep=yes", full)
             self.assertTrue((batch / "SHA256SUMS").exists())
+
+    def test_array_memory_environment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "mutation_control.py").write_text(
+                "import os\nassert {k: v for k, v in os.environ.items() if k.startswith('SLURM_MEM_PER_')} "
+                "== {'SLURM_MEM_PER_CPU': '6144'}\n")
+            (root / "SHA256SUMS").write_bytes(subprocess.check_output(
+                ["sha256sum", "mutation_control.py"], cwd=root))
+            env = dict(os.environ, SLURM_ARRAY_TASK_ID="1", SLURM_MEM_PER_CPU="6144",
+                       SLURM_MEM_PER_NODE="16384", SLURM_MEM_PER_GPU="1024")
+            for stage in ("smoke", "full"):
+                subprocess.run(["bash", ROOT / "scripts/run/mutation-control-task.slurm",
+                                folder, stage], env=env, check=True)
 
     def test_smoke_and_damaged_outputs(self):
         with tempfile.TemporaryDirectory() as folder:

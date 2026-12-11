@@ -22,6 +22,8 @@ cp "$binary" scripts/run/mutation-control-task.slurm scripts/run/mutation_contro
 cp configs/{acrobot,pendulum,mountaincar_continuous}_execution_modified_rates.yaml "$root/"
 cd "$root"
 sha256sum TPGExperimentMPI *.yaml mutation_control.py mutation-control-task.slurm > SHA256SUMS
+# Do not export the build allocation's memory limits into either array.
+unset SLURM_MEM_PER_NODE SLURM_MEM_PER_GPU SLURM_MEM_PER_CPU
 smoke=$(sbatch --parsable --array=1-15%4 --time=00:30:00 --job-name=check-mutation \
     "$root/mutation-control-task.slurm" "$root" smoke)
 smoke=${smoke%%;*}

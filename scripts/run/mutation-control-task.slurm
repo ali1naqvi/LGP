@@ -9,5 +9,7 @@
 set -euo pipefail
 cd "${1:?Use rerun-mutation-controls.slurm}"
 sha256sum --check --quiet SHA256SUMS
+# srun must see only the per-CPU request from this array allocation.
+unset SLURM_MEM_PER_NODE SLURM_MEM_PER_GPU
 export OMP_NUM_THREADS=1
 exec python3 mutation_control.py "${2:?Missing stage}" "${SLURM_ARRAY_TASK_ID:?}"
