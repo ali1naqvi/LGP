@@ -58,14 +58,19 @@ def code_hash():
     return h.hexdigest()
 
 
-def build(stable=False):
+def build(stable=False, *, assay=None, extra_flags=(), extra_links=()):
     directory = ROOT / "build/stable-summary" if stable else BUILD
+    if assay:
+        directory = ROOT / "build" / assay
     directory.mkdir(parents=True, exist_ok=True)
-    worker = directory / "neutrality_worker"
+    worker = directory / (assay or "neutrality_worker")
     stamp = directory / "build.json"
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     signature = {"code_sha256": code_hash(), "compiler": compiler,
                  "compiler_version": subprocess.check_output(compiler + ["--version"], text=True)}
+    if assay:
+        signature.update(worker=digest(ROOT / "scripts/analysis" / (assay + ".cc")),
+                         flags=list(extra_flags), links=list(extra_links))
     if worker.exists() and stamp.exists() and json.loads(stamp.read_text()) == signature:
         return worker
     includes = ["src/engine", "src/experiments", "src/experiments/evaluators", "src/environments",
@@ -90,7 +95,9 @@ def build(stable=False):
         links = ["-Wl,--gc-sections"]
     sources = ["scripts/analysis/neutrality_worker.cc", "src/engine/RegisterMachine.cc", "src/engine/TPG.cc",
                "src/engine/instruction.cc", "src/engine/misc.cc", "src/engine/team.cc", "src/engine/hebbian.cc"]
-    command = compiler + flags + [f"-I{x}" for x in includes] + sources + links
+    if assay:
+        sources[0] = f"scripts/analysis/{assay}.cc"
+    command = compiler + list(extra_flags) + flags + [f"-I{x}" for x in includes] + sources + links + list(extra_links)
     command += ["-lboost_iostreams", "-lyaml-cpp", "-o", str(worker)]
     print("Building native worker…", flush=True)
     subprocess.run(command, cwd=ROOT, check=True)

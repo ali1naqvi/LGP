@@ -1274,11 +1274,14 @@ std::array<double, kSelfModifyingRegisterCount> RegisterMachine::MutationProbabi
 void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
                              std::unordered_map<std::string, int> &state,
                              mt19937 &rng, vector<bool> &legal_ops,
-                             const std::array<double, kSelfModifyingRegisterCount>* instruction_rates) {
+                             const std::array<double, kSelfModifyingRegisterCount>* instruction_rates,
+               const std::array<unsigned, 6>* paired_seeds) {
    uniform_real_distribution<> dis_real(0, 1.0);
    const auto [p_swap, p_delete, p_add, p_mutate] =
        instruction_rates ? *instruction_rates : MutationProbabilities(params);
 
+      // Optional paired assay streams keep later draws independent of prior edits.
+      if (paired_seeds) rng.seed((*paired_seeds)[0]);
       // Remove random instruction
       if (instructions_.size() > 1 &&
           dis_real(rng) < p_delete) {
@@ -1288,6 +1291,7 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
          instructions_.erase(instructions_.begin() + i);
       }
 
+      if (paired_seeds) rng.seed((*paired_seeds)[1]);
       // Insert a new random instruction
       if ((int)instructions_.size() <
               std::any_cast<int>(params["max_prog_size"]) &&
@@ -1299,6 +1303,7 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
          instructions_.insert(instructions_.begin() + i, instr);
       }
 
+      if (paired_seeds) rng.seed((*paired_seeds)[2]);
       // Mutate a randomly selected instruction
       if (!instructions_.empty() && dis_real(rng) < p_mutate) {
          uniform_int_distribution<int> disBid(0, instructions_.size() - 1);
@@ -1307,6 +1312,7 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
                                             observation_buff_size_, rng);
       }
 
+      if (paired_seeds) rng.seed((*paired_seeds)[3]);
       // Mutate constants. S2-S5/S6 use probability-space mutation; other slots
       // use the AutoML-Zero multiplicative rule.
       if (use_evolved_const_ && dis_real(rng) <
@@ -1356,6 +1362,7 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
       }
 
 
+      if (paired_seeds) rng.seed((*paired_seeds)[4]);
       // Swap positions of two instructions
       if (instructions_.size() > 1 &&
           dis_real(rng) < p_swap) {
@@ -1368,6 +1375,7 @@ void RegisterMachine::Mutate(std::unordered_map<std::string, std::any> &params,
          std::swap(instructions_[i], instructions_[j]);
       }
 
+      if (paired_seeds) rng.seed((*paired_seeds)[5]);
       // Change observation buff size
       // if (dis_real(rng) <
       //     std::any_cast<double>(params["p_observation_buff_size"])) {
