@@ -195,25 +195,22 @@ the cluster and submit from the repository root with an existing configured
 Release build directory.
 
 ```bash
+cmake --build build --config Release --target TPGExperimentMPI --parallel 4 &&
 sbatch scripts/run/rerun-mutation-controls.slurm
 ```
 
-The preparation job rebuilds `TPGExperimentMPI` and snapshots the executable,
-configs and launch scripts under `experiments/verified_mutation_controls/<job-id>/`.
-It submits 15 checks through generation 2, one per environment and condition
-using seed 1. Slurm releases the 300 full runs only after all 15 succeed.
-Each stage allows four concurrent jobs with 21 MPI tasks each. The full runs
-use seeds 1–20 through generation 5000. The fresh shuffle and fixed 0.2 and 0.4
-initializations are excluded.
+One array launches 300 runs, up to four concurrently, with 21 MPI tasks and
+a 10-hour limit per run. The first task snapshots the executable, configs and
+runner under `experiments/verified_mutation_controls/<array-job-id>/`.
+The five conditions use seeds 1–20 through generation 5000.
 
 Each run checks the snapshot hashes and verifies all 1,000 founders before
 training. Distinct values on private copies test the actual mutation probability
 reader. The inherited condition must cover all 24 orders. Random initialization
 must vary across founders in each of S2–S6. The launcher also checks generation-zero
 selection rates, the last generation and the checkpoint's per-program order tags.
-Inspect `smoke/passed-*` and the per-run `logs/train.std` and `logs/train.err`
-if verification fails. Correct the failure and resubmit the preparation job to
-create a separate batch. Existing experiments are left intact.
+Inspect each run's `logs/train.std` and `logs/train.err` if verification fails.
+Existing experiment directories are preserved.
 
 Full results are in `full/changed_mutation_order/<environment>/<variant>/seed_<n>/`
 and `full/classic_control_evolved_constants/<environment>/initial_random/seed_<n>/`

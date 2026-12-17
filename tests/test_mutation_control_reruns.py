@@ -13,34 +13,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MutationControls(unittest.TestCase):
-    def test_coverage_and_gate(self):
+    def test_coverage(self):
         expected = set(itertools.product(control.ENVIRONMENTS, control.SETTINGS, range(1, 21)))
-        self.assertEqual(expected, {control.assignment("full", i) for i in range(1, 301)})
-        self.assertEqual({x for x in expected if x[2] == 1},
-                         {control.assignment("smoke", i) for i in range(1, 16)})
-        with tempfile.TemporaryDirectory() as folder:
-            with self.assertRaises(RuntimeError):
-                control.main(Path(folder), "full", 1)
-        for stage, index in (("smoke", 16), ("full", 301), ("full", 0)):
+        self.assertEqual(expected, {control.assignment(i) for i in range(1, 301)})
+        for index in (0, 301):
             with self.assertRaises(ValueError):
-                control.assignment(stage, index)
+                control.assignment(index)
 
     def test_submission_and_stale_binary(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "configs").symlink_to(ROOT / "configs")
-            (root / "scripts").symlink_to(ROOT / "scripts")
+            scripts = root / "scripts/run"
+            scripts.mkdir(parents=True)
+            (scripts / "mutation_control.py").write_text(
+                "import os, sys\nassert os.environ['SLURM_CPUS_PER_TASK'] == '1'\n"
+                "assert 'SLURM_TRES_PER_TASK' not in os.environ\n"
+                "assert 'SLURM_MEM_PER_NODE' not in os.environ\n"
+                "assert os.environ['SLURM_MEM_PER_CPU'] == '6144'\n"
+                "assert sys.argv == ['mutation_control.py', '300']\n")
             binary = root / "build/release/experiments/TPGExperimentMPI"
             binary.parent.mkdir(parents=True)
             binary.write_text("old executable")
             binary.chmod(0o755)
-            for name, script in [("cmake", "exit 0"), ("sbatch", 'if env | grep -Eq "^SLURM_(MEM_PER_|CPUS_PER_TASK=|TRES_PER_TASK=)"; then exit 1; fi; echo "$@" >> calls; echo "123;cluster"')]:
-                path = root / name
-                path.write_text("#!/bin/bash\n" + script + "\n")
-                path.chmod(0o755)
-            env = dict(os.environ, SLURM_SUBMIT_DIR=folder, SLURM_JOB_ID="10", SLURM_MEM_PER_NODE="16384",
-                       SLURM_CPUS_PER_TASK="4", SLURM_TRES_PER_TASK="cpu=4",
-                       PATH=folder + os.pathsep + os.environ["PATH"])
+            env = dict(os.environ, SLURM_SUBMIT_DIR=folder, SLURM_ARRAY_JOB_ID="11",
+                       SLURM_ARRAY_TASK_ID="300", SLURM_MEM_PER_NODE="16384",
+                       SLURM_MEM_PER_CPU="6144", SLURM_CPUS_PER_TASK="1", SLURM_TRES_PER_TASK="cpu=4")
             command = ["bash", str(ROOT / "scripts/run/rerun-mutation-controls.slurm")]
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
@@ -49,31 +47,12 @@ class MutationControls(unittest.TestCase):
             env["SLURM_JOB_ID"] = "11"
             subprocess.run(command, env=env, capture_output=True, check=True)
             batch = root / "experiments/verified_mutation_controls/11"
-            smoke, full = (batch / "calls").read_text().splitlines()
-            self.assertIn("--array=1-15%4", smoke)
-            self.assertIn("--array=1-300%4", full)
-            self.assertIn("--dependency=afterok:123 ", full)
-            self.assertIn("--kill-on-invalid-dep=yes", full)
             self.assertTrue((batch / "SHA256SUMS").exists())
+            self.assertFalse((batch / "smoke").exists())
+            (batch / "TPGExperimentMPI").write_text("changed")
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
 
-    def test_array_cpu_and_memory_environment(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "mutation_control.py").write_text(
-                "import os\nassert os.environ['SLURM_CPUS_PER_TASK'] == '1'\n"
-                "assert 'SLURM_TRES_PER_TASK' not in os.environ\n"
-                "assert {k: v for k, v in os.environ.items() if k.startswith('SLURM_MEM_PER_')} "
-                "== {'SLURM_MEM_PER_CPU': '6144'}\n")
-            (root / "SHA256SUMS").write_bytes(subprocess.check_output(
-                ["sha256sum", "mutation_control.py"], cwd=root))
-            env = dict(os.environ, SLURM_ARRAY_TASK_ID="1", SLURM_MEM_PER_CPU="6144",
-                       SLURM_CPUS_PER_TASK="1", SLURM_TRES_PER_TASK="cpu=4",
-                       SLURM_MEM_PER_NODE="16384", SLURM_MEM_PER_GPU="1024")
-            for stage in ("smoke", "full"):
-                subprocess.run(["bash", ROOT / "scripts/run/mutation-control-task.slurm",
-                                folder, stage], env=env, check=True)
-
-    def test_smoke_and_damaged_outputs(self):
+    def test_direct_runs_and_damaged_outputs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for env in control.ENVIRONMENTS:
@@ -95,7 +74,7 @@ class MutationControls(unittest.TestCase):
                 header = "generation" + "".join(",elite_avg_start_rate_" + op for op in
                                                 ("swap", "delete", "add", "mutate", "decoy"))
                 rate = ",0.5" if variant == "initial_random" else ",0.1"
-                end = 2 if "  n_generations: 2\n" in config else 5000
+                end = 5000
                 (logs / f"selection.{seed}.0.csv").write_text(
                     header + "\n" + "".join(f"{g}{rate * 5}\n" for g in range(end + 1)))
                 tag = ":RO3254" if random else ""
@@ -103,19 +82,19 @@ class MutationControls(unittest.TestCase):
 
             with patch.object(control.subprocess, "run", side_effect=simulate), patch("builtins.print"):
                 for index in range(1, 16):
-                    control.main(root, "smoke", index)
-                control.main(root, "full", 300)
+                    control.main(root, index)
+                control.main(root, 300)
                 with self.assertRaises(FileExistsError):
-                    control.main(root, "full", 300)
-            run = root / "smoke/changed_mutation_order/acrobot/randomized_per_individual/seed_1"
-            (run / "checkpoints/cp.2.1.0.rslt").write_text("RegisterMachine:0:SM1:SL4:op\n")
+                    control.main(root, 300)
+            run = root / "full/changed_mutation_order/acrobot/randomized_per_individual/seed_1"
+            (run / "checkpoints/cp.5000.1.0.rslt").write_text("RegisterMachine:0:SM1:SL4:op\n")
             with self.assertRaisesRegex(ValueError, "inherited order"):
-                control.verify(run, "randomized_per_individual", 1, 2)
-            run = root / "smoke/classic_control_evolved_constants/acrobot/initial_random/seed_1"
+                control.verify(run, "randomized_per_individual", 1, 5000)
+            run = root / "full/classic_control_evolved_constants/acrobot/initial_random/seed_1"
             log = run / "logs/selection/selection.1.0.csv"
             log.write_text(log.read_text().replace("0.5", "0.1"))
             with self.assertRaisesRegex(ValueError, "initial swap"):
-                control.verify(run, "initial_random", 1, 2)
+                control.verify(run, "initial_random", 1, 5000)
 
 
 if __name__ == "__main__":

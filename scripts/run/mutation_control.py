@@ -16,9 +16,9 @@ SETTINGS = {
 PER_SEED = len(ENVIRONMENTS) * len(SETTINGS)
 
 
-def assignment(stage, index):
-    if stage not in ("smoke", "full") or not 1 <= index <= (1 if stage == "smoke" else 20) * PER_SEED:
-        raise ValueError("Invalid verification stage or array index")
+def assignment(index):
+    if not 1 <= index <= 20 * PER_SEED:
+        raise ValueError("Invalid array index")
     seed, slot = divmod(index - 1, PER_SEED)
     env, variant = divmod(slot, len(SETTINGS))
     return ENVIRONMENTS[env], list(SETTINGS)[variant], seed + 1
@@ -72,18 +72,14 @@ def verify(run, variant, seed, generations):
     return marker
 
 
-def main(root, stage, index):
-    env, variant, seed = assignment(stage, index)
-    if stage == "full":
-        for slot in range(1, PER_SEED + 1):
-            if not (root / "smoke" / f"passed-{slot}").is_file():
-                raise RuntimeError(f"Verification {slot} has not passed")
+def main(root, index):
+    env, variant, seed = assignment(index)
     family = "classic_control_evolved_constants" if variant == "initial_random" else "changed_mutation_order"
-    run = root / stage / family / env / variant / f"seed_{seed}"
+    run = root / "full" / family / env / variant / f"seed_{seed}"
     run.mkdir(parents=True, exist_ok=False)
     (run / "logs").mkdir()
     (run / "checkpoints").mkdir()
-    generations = 2 if stage == "smoke" else 5000
+    generations = 5000
     base = (root / f"{env}_execution_modified_rates.yaml").read_text()
     params = run / "parameters.yaml"
     params.write_text(config(base, variant, seed, generations))
@@ -93,9 +89,7 @@ def main(root, stage, index):
         subprocess.run(command, cwd=run, stdout=stdout, stderr=stderr, check=True)
     marker = verify(run, variant, seed, generations)
     print(env, marker, f"generation={generations}")
-    if stage == "smoke":
-        (root / "smoke" / f"passed-{index}").write_text(f"{env} {marker}\n")
 
 
 if __name__ == "__main__":
-    main(Path.cwd(), sys.argv[1], int(sys.argv[2]))
+    main(Path.cwd(), int(sys.argv[1]))
